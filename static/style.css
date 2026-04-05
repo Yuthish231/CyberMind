@@ -1,0 +1,281 @@
+/* ═══════════════════════════════════════════════════════════════
+   CyberMind — Professional Dark Theme Stylesheet
+   Clean, modern design for threat intelligence analysis
+   ═══════════════════════════════════════════════════════════════ */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+/* ── Root variables ───────────────────────────────────────────── */
+:root {
+  --cm-bg:          #0f1117;
+  --cm-surface:     #161b22;
+  --cm-border:      #30363d;
+  --cm-accent:      #1f6feb;
+  --cm-text:        #c9d1d9;
+  --cm-text-dim:    #8b949e;
+  --cm-success:     #3fb950;
+  --cm-warn:        #d29922;
+  --cm-body:        'Inter', sans-serif;
+}
+
+/* ── Global overrides ─────────────────────────────────────────── */
+.stApp {
+  background-color: var(--cm-bg) !important;
+  color: var(--cm-text) !important;
+  font-family: var(--cm-body) !important;
+}
+
+/* ── Header ───────────────────────────────────────────────────── */
+.cm-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.5rem 1.8rem;
+  background: var(--cm-surface);
+  border: 1px solid var(--cm-border);
+  border-radius: 8px;
+  margin-bottom: 1.5rem;
+}
+
+.cm-logo {
+  font-size: 2.2rem;
+  font-weight: 700;
+}
+
+.cm-title {
+  font-size: 2rem !important;
+  font-weight: 700 !important;
+  color: var(--cm-text) !important;
+  margin: 0 !important;
+  letter-spacing: 0.5px;
+}
+
+.cm-subtitle {
+  font-size: 0.85rem;
+  color: var(--cm-text-dim);
+  margin: 0;
+}
+
+/* ── Sidebar ──────────────────────────────────────────────────── */
+[data-testid="stSidebar"] {
+  background-color: var(--cm-bg) !important;
+  border-right: 1px solid var(--cm-border) !important;
+}
+
+[data-testid="stSidebar"] .stMarkdown h2 {
+  color: var(--cm-text) !important;
+  font-size: 0.95rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid var(--cm-border);
+  padding-bottom: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+[data-testid="stSidebar"] .stMarkdown h3 {
+  color: var(--cm-text-dim) !important;
+  font-size: 0.85rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  margin-top: 1.5rem;
+  margin-bottom: 0.75rem;
+}
+
+/* ── Tabs ─────────────────────────────────────────────────────── */
+.stTabs [data-baseweb="tab-list"] {
+  background: var(--cm-bg) !important;
+  border-bottom: 1px solid var(--cm-border) !important;
+  gap: 8px;
+}
+
+.stTabs [data-baseweb="tab"] {
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  color: var(--cm-text-dim) !important;
+  border-radius: 6px 6px 0 0;
+  transition: all 0.2s ease;
+  font-size: 0.95rem;
+}
+
+.stTabs [aria-selected="true"] {
+  color: var(--cm-accent) !important;
+  border-bottom: 2px solid var(--cm-accent) !important;
+  background: rgba(31, 111, 235, 0.05) !important;
+}
+
+/* ── Chat messages ────────────────────────────────────────────── */
+[data-testid="stChatMessage"] {
+  background: var(--cm-surface) !important;
+  border: 1px solid var(--cm-border) !important;
+  border-radius: 8px !important;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem;
+}
+
+[data-testid="stChatMessage"][data-testid*="user"] {
+  border-left: 3px solid var(--cm-accent) !important;
+  background: rgba(31, 111, 235, 0.03) !important;
+}
+
+[data-testid="stChatMessage"][data-testid*="assistant"] {
+  border-left: 3px solid var(--cm-text-dim) !important;
+}
+
+/* ── Metrics ──────────────────────────────────────────────────── */
+[data-testid="stMetric"] {
+  background: var(--cm-surface) !important;
+  border: 1px solid var(--cm-border) !important;
+  border-radius: 8px !important;
+  padding: 1rem 1rem !important;
+}
+
+[data-testid="stMetricLabel"] {
+  font-size: 0.75rem !important;
+  color: var(--cm-text-dim) !important;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  font-weight: 500;
+}
+
+[data-testid="stMetricValue"] {
+  font-size: 1.8rem !important;
+  font-weight: 700 !important;
+  color: var(--cm-accent) !important;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────── */
+.stButton > button {
+  font-weight: 500 !important;
+  letter-spacing: 0.3px !important;
+  border-radius: 6px !important;
+  transition: all 0.2s ease !important;
+  font-size: 0.95rem;
+}
+
+.stButton > button[kind="primary"] {
+  background: var(--cm-accent) !important;
+  border: 1px solid var(--cm-accent) !important;
+  color: white !important;
+}
+
+.stButton > button[kind="primary"]:hover {
+  opacity: 0.9 !important;
+  transform: translateY(-1px) !important;
+}
+
+.stButton > button:not([kind="primary"]) {
+  background: var(--cm-surface) !important;
+  border: 1px solid var(--cm-border) !important;
+  color: var(--cm-text) !important;
+}
+
+.stButton > button:not([kind="primary"]):hover {
+  background: rgba(31, 111, 235, 0.1) !important;
+  border-color: var(--cm-accent) !important;
+}
+
+/* ── Expanders ────────────────────────────────────────────────── */
+[data-testid="stExpander"] {
+  background: var(--cm-surface) !important;
+  border: 1px solid var(--cm-border) !important;
+  border-radius: 8px !important;
+}
+
+[data-testid="stExpander"] summary {
+  font-size: 0.95rem !important;
+  color: var(--cm-text) !important;
+  font-weight: 500;
+}
+
+/* ── Code blocks ──────────────────────────────────────────────── */
+code, pre, .stCode {
+  font-family: 'Courier New', monospace !important;
+  background: #010409 !important;
+  border: 1px solid var(--cm-border) !important;
+  color: var(--cm-accent) !important;
+  border-radius: 6px !important;
+}
+
+/* ── File uploader ────────────────────────────────────────────── */
+[data-testid="stFileUploader"] {
+  background: var(--cm-surface) !important;
+  border: 1px solid var(--cm-border) !important;
+  border-radius: 8px !important;
+}
+
+/* ── Data frames ──────────────────────────────────────────────── */
+[data-testid="stDataFrame"] {
+  border: 1px solid var(--cm-border) !important;
+  border-radius: 8px !important;
+}
+
+/* ── Text inputs ──────────────────────────────────────────────── */
+.stTextInput input, .stTextArea textarea, .stChatInput textarea {
+  background: var(--cm-surface) !important;
+  border: 1px solid var(--cm-border) !important;
+  color: var(--cm-text) !important;
+  font-family: var(--cm-body) !important;
+  border-radius: 6px !important;
+  font-size: 0.95rem;
+}
+
+.stTextInput input::placeholder, .stTextArea textarea::placeholder, .stChatInput textarea::placeholder {
+  color: var(--cm-text-dim) !important;
+}
+
+.stTextInput input:focus, .stTextArea textarea:focus, .stChatInput textarea:focus {
+  border-color: var(--cm-accent) !important;
+  outline: none !important;
+}
+
+/* ── Chat input ───────────────────────────────────────────────── */
+[data-testid="stChatInput"] {
+  background: var(--cm-surface) !important;
+  border: 1px solid var(--cm-border) !important;
+  border-top: 1px solid var(--cm-border) !important;
+}
+
+/* ── Alert / info boxes ───────────────────────────────────────── */
+.stAlert {
+  border-radius: 8px !important;
+  border-left: 3px solid var(--cm-accent) !important;
+  background: rgba(31, 111, 235, 0.05) !important;
+}
+
+/* ── Progress ─────────────────────────────────────────────────── */
+.stProgress > div > div {
+  background: var(--cm-accent) !important;
+}
+
+/* ── Dividers ─────────────────────────────────────────────────── */
+hr {
+  border-color: var(--cm-border) !important;
+}
+
+/* ── Scrollbar ────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: var(--cm-bg); }
+::-webkit-scrollbar-thumb {
+  background: var(--cm-border);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--cm-text-dim); }
+
+/* ── Markdown text ────────────────────────────────────────────── */
+.stMarkdown {
+  line-height: 1.6;
+}
+
+.stMarkdown h4 {
+  color: var(--cm-text) !important;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+
+.stMarkdown p {
+  color: var(--cm-text);
+  font-size: 0.95rem;
+}
+

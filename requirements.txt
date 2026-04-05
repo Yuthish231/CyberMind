@@ -1,0 +1,38 @@
+# CyberMind — Python Dependencies
+# Install with: pip install -r requirements.txt
+
+# ── Core framework ────────────────────────────────────────────────
+streamlit>=1.35.0
+
+# ── NLP / Embeddings ──────────────────────────────────────────────
+sentence-transformers>=2.7.0
+transformers>=4.40.0
+torch>=2.2.0
+
+# ── Vector DB ─────────────────────────────────────────────────────
+faiss-cpu>=1.8.0          # use faiss-gpu if CUDA is available
+
+# ── PDF Parsing ───────────────────────────────────────────────────
+pdfplumber>=0.11.0
+PyMuPDF>=1.24.0           # fitz (alternative backend)
+
+# ── NER (optional — improves entity extraction) ───────────────────
+spacy>=3.7.0
+# After install, run: python -m spacy download en_core_web_sm
+
+# ── FREE LLM Support (Choose One) ────────────────────────────────
+# Option 1: Ollama (Recommended - fully local, no setup needed after Ollama install)
+requests>=2.31.0
+
+# Option 2: Hugging Face Transformers (Alternative - slower but works offline)
+# Already included above
+
+# ── Data / Utils ──────────────────────────────────────────────────
+numpy>=1.26.0
+pandas>=2.2.0
+scikit-learn>=1.4.0       # cosine similarity fallback
+
+# ── DEPRECATED: These cost money, NO LONGER USED ─────────────────
+# openai>=1.30.0            # NOT USED - use Ollama instead
+# anthropic>=0.28.0         # NOT USED - use Ollama instead
+
