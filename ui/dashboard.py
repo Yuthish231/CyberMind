@@ -59,9 +59,9 @@ def _render_sidebar():
 
         col1, col2 = st.columns(2)
         with col1:
-            ingest_btn = st.button("Process", use_container_width=True, type="primary")
+            ingest_btn = st.button("Process")
         with col2:
-            clear_btn = st.button("Clear", use_container_width=True)
+            clear_btn = st.button("Clear")
 
         if clear_btn:
             st.session_state.vector_store.clear()
@@ -285,7 +285,8 @@ def _render_ioc_tab():
     with col_a:
         st.markdown("##### From All Documents")
         if vs and vs.is_ready:
-            if st.button("Extract from All Documents", key="extract_all_btn", use_container_width=True, type="primary"):
+            extract_all = st.button("Extract from All Documents", key="extract_all_btn")
+            if extract_all:
                 with st.spinner("Analyzing all documents..."):
                     try:
                         iocs = ner.extract_from_chunks(vs._metadata)
@@ -311,7 +312,8 @@ def _render_ioc_tab():
             key="custom_ioc_text"
         )
         
-        if st.button("Analyze Text", type="primary", use_container_width=True, key="extract_text_btn"):
+        extract_text = st.button("Analyze Text", key="extract_text_btn")
+        if extract_text:
             if custom_text.strip():
                 with st.spinner("Analyzing threat text..."):
                     try:
@@ -351,7 +353,7 @@ def _render_ioc_tab():
         for ioc_type, values in sorted(iocs.items()):
             with st.expander(f"{ioc_type} ({len(values)})"):
                 df = pd.DataFrame({"Indicator": values})
-                st.dataframe(df, use_container_width=True, hide_index=True)
+                st.dataframe(df, hide_index=True)
 
         # Download option
         flat   = ner.to_flat_list(iocs)
@@ -361,8 +363,7 @@ def _render_ioc_tab():
             "Download as CSV",
             data=csv,
             file_name="threat_indicators.csv",
-            mime="text/csv",
-            use_container_width=True
+            mime="text/csv"
         )
     
 
@@ -382,7 +383,8 @@ def _render_summary_tab():
     max_chunks = st.slider("Number of document sections to analyze", 5, 50, 20,
                             help="Higher values = more comprehensive analysis (takes longer)")
 
-    if st.button("Generate Summary", use_container_width=True, type="primary"):
+    gen_summary = st.button("Generate Summary")
+    if gen_summary:
         with st.spinner("Analyzing documents..."):
             summary = summ.summarize(vs._metadata, max_chunks=max_chunks)
 
@@ -393,8 +395,7 @@ def _render_summary_tab():
             "Download Summary",
             data=summary.encode(),
             file_name="threat_intelligence_summary.md",
-            mime="text/markdown",
-            use_container_width=True
+            mime="text/markdown"
         )
 
 
@@ -423,9 +424,20 @@ def _render_docs_tab():
 
     st.caption(f"Showing {min(len(chunks), 50)} of {len(chunks)} sections")
 
+    # Group chunks by source document
+    docs_dict = {}
     for chunk in chunks[:50]:
-        with st.expander(f"{chunk['source']} — Section {chunk['chunk_id']}"):
-            st.markdown(chunk["text"])
+        source = chunk['source']
+        if source not in docs_dict:
+            docs_dict[source] = []
+        docs_dict[source].append(chunk)
+    
+    # Display all sections from each document
+    for source in sorted(docs_dict.keys()):
+        st.markdown(f"**{source}**")
+        for chunk in sorted(docs_dict[source], key=lambda c: c['chunk_id']):
+            with st.expander(f"Section {chunk['chunk_id']}"):
+                st.markdown(chunk["text"])
 
 
 # ── About Tab ──────────────────────────────────────────────────────────────────

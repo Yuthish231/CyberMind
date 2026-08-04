@@ -98,7 +98,6 @@ class LLMHandler:
         self._mode = "fallback"
         self._hf_model = None
 
-        # Priority: Ollama (local) > OpenRouter (FREE) > HF (local) > Fallback
         if OLLAMA_AVAILABLE:
             self._mode = "ollama"
             print("[LLMHandler] 🟢 Using Ollama (local, FREE)")
@@ -121,7 +120,6 @@ class LLMHandler:
         if self._mode == "fallback":
             print("[LLMHandler] ⚫ Using extractive fallback (keyword-based)")
 
-    # ── Public API ────────────────────────────────────────────────────────────
     @property
     def provider(self) -> str:
         return self._mode
@@ -194,13 +192,12 @@ class LLMHandler:
         try:
             if self._mode == "ollama":
                 for token in self._stream_ollama(prompt):
-                    if token:  # Only yield if we have content
+                    if token:  
                         response += token
                         response_started = True
                         yield token
                 
             elif self._mode == "openrouter":
-                # OpenRouter doesn't support streaming in /api/v1/chat/completions with our model, use non-streaming
                 or_result = self._query_openrouter(prompt)
                 if or_result and or_result.strip():
                     response = or_result
@@ -214,7 +211,6 @@ class LLMHandler:
                         response_started = True
                         yield token
             else:
-                # Already in fallback mode - just generate answer
                 fallback_result = self._fallback_answer(user_query, chunks)
                 yield fallback_result
                 return

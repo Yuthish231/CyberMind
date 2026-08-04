@@ -1,9 +1,3 @@
-"""
-Summarizer
-One-click summarization of threat intelligence documents.
-Uses free local Ollama, optional OpenRouter (free Minimax M2.5), or HF transformers; falls back to extractive.
-Completely FREE with local options! Optional OpenRouter API key for premium tier.
-"""
 
 import re
 import os
@@ -11,11 +5,10 @@ import json
 import requests
 from typing import List, Dict, Any, Optional
 
-# ── Free LLM detection ────────────────────────────────────────────────────────
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "mistral")
 OLLAMA_AVAILABLE = False
-OLLAMA_TIMEOUT = 30  # REDUCED: 120s → 30s for faster fallback
+OLLAMA_TIMEOUT = 30 
 
 try:
     resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=2)
@@ -24,10 +17,8 @@ try:
 except:
     OLLAMA_AVAILABLE = False
 
-# ── OpenRouter API (FREE tier for Minimax M2.5, optional for higher limits) ────
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-OPENROUTER_AVAILABLE = bool(OPENROUTER_API_KEY)  # Free tier works without key, but key enables higher rate limits
-
+OPENROUTER_AVAILABLE = bool(OPENROUTER_API_KEY) 
 try:
     from transformers import pipeline
     HF_AVAILABLE = True
@@ -70,10 +61,10 @@ class Summarizer:
         # Priority: Ollama (local) > OpenRouter (FREE tier) > HF (local) > Fallback
         if OLLAMA_AVAILABLE:
             self._mode = "ollama"
-            print("[Summarizer] 🟢 Using Ollama (local, FREE)")
+            print("[Summarizer]  Using Ollama (local, FREE)")
         elif OPENROUTER_AVAILABLE:
             self._mode = "openrouter"
-            print(f"[Summarizer] 🟡 Using OpenRouter (free Minimax M2.5)")
+            print(f"[Summarizer]  Using OpenRouter")
         elif HF_AVAILABLE:
             try:
                 self._hf_model = pipeline(
@@ -82,7 +73,7 @@ class Summarizer:
                     device=-1  # CPU
                 )
                 self._mode = "huggingface"
-                print("[Summarizer] 🟠 Using HuggingFace FLAN-T5 (local, FREE but slower)")
+                print("[Summarizer]  Using HuggingFace FLAN-T5")
             except Exception as e:
                 print(f"[Summarizer] HF model load failed: {e}")
                 self._mode = "fallback"

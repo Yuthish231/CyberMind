@@ -1,196 +1,150 @@
-# 🛡️ CyberMind: RAG-based Threat Intelligence Assistant
+# 🛡️ CyberMind v2 — RAG-Powered Threat Intelligence Platform
 
 > **22PC22 Naveen R · 22PC40 Yuthish P**  
-> NLP Mini-Project | 2024–25
+> NLP Project | 2024–25
 
 ---
 
-## Overview
+## 📌 Overview
 
-**CyberMind** is a full-stack Retrieval-Augmented Generation (RAG) system for cybersecurity analysts.  
-Upload any PDF/TXT threat report, ask natural language questions, extract IOCs, and get instant AI-powered summaries — all in a slick dark-themed web UI.
+**CyberMind v2** is an enterprise-grade Retrieval-Augmented Generation (RAG) platform designed for cybersecurity analysts. It processes unstructured CTI (Cyber Threat Intelligence) reports—PDFs, text files, advisories—to enable fast, grounded natural language Q&A, automated Indicator of Compromise (IOC) extraction, MITRE ATT&CK technique mapping, and executive threat summarization.
 
 ---
 
-## Project Structure
+## ✨ Key Features
 
-```
+- **🤖 Multi-Provider LLM Architecture**:
+  - **Google Gemini**: Supports `gemini-1.5-flash` (1,500 free requests/day) and `gemini-2.5-pro` via official `google-genai` SDK.
+  - **OpenRouter**: Free access to `meta-llama/llama-3.3-70b-instruct:free` and `deepseek/deepseek-r1:free`.
+  - **Ollama**: 100% offline, local inference via `mistral`, `llama3`, or `neural-chat`.
+  - **Hugging Face**: Offline fallback using `google/flan-t5-base`.
+- **⚡ Advanced Hybrid RAG Pipeline**:
+  - **Dense Vector Search**: FAISS `IndexFlatIP` with `sentence-transformers/all-MiniLM-L6-v2`.
+  - **Sparse Keyword Search**: BM25 ranking for exact threat identifier matching.
+  - **Cross-Encoder Reranking**: Re-scores candidate chunks using `BAAI/bge-reranker-v2-m3`.
+  - **Query Expansion**: Expands cyber queries for higher recall across report collections.
+- **🔍 Automated IOC & Entity Extraction**:
+  - RegEx pattern engine + spaCy NER for IPv4/IPv6 addresses, domain names, URLs, MD5/SHA256 hashes, and CVE identifiers (`CVE-XXXX-YYYY`).
+  - Automated threat actor (APT28, APT44, Lazarus, etc.) and malware family tagging.
+- **🕸️ Knowledge Graph & ATT&CK Mapping**:
+  - Maps identified TTPs to the **MITRE ATT&CK Matrix**.
+  - Constructs graph relationships between Threat Actors → Exploited CVEs → Payload Hashes → Target Sectors.
+- **📋 Executive Summarizer**:
+  - One-click executive threat briefs with key risk assessments, victim demographics, and recommended mitigation actions.
+- **🎨 Glassmorphic Dark UI**:
+  - Custom Streamlit dark theme (`#090d16` canvas) with glowing status indicators, source citations, and tabbed analytics navigation.
+
+---
+
+## 📁 Repository Structure
+
+```text
 cybermind/
-├── app.py                  ← Streamlit entry point
-├── requirements.txt        ← All Python dependencies
-├── evaluate.py             ← QA benchmark evaluation script
+├── app.py                      ← Main application launcher
+├── requirements.txt            ← Python dependency manifest
+├── evaluate.py                 ← QA benchmark evaluation script
+├── .env.example                ← Environment configuration template
 │
-├── utils/
-│   ├── document_processor.py   ← PDF/TXT ingestion + chunking
-│   ├── vector_store.py         ← FAISS embeddings + search
-│   ├── ner_extractor.py        ← IOC extraction (regex + spaCy)
-│   ├── llm_handler.py          ← GPT / Claude / fallback LLM
-│   └── summarizer.py           ← One-click report summarization
+├── backend/
+│   ├── api/                    ← FastAPI service endpoints
+│   ├── config/                 ← Settings manager (Pydantic BaseSettings)
+│   ├── embeddings/             ← SentenceTransformers factory
+│   ├── extraction/             ← RegEx & spaCy IOC pattern engine
+│   ├── ingestion/              ← PDF & text processors, semantic chunker
+│   ├── knowledge_graph/        ← NetworkX entity-relation graph builder
+│   ├── llm/                    ← Gemini, OpenRouter, Ollama, HF backend adapters
+│   ├── rag/                    ← Hybrid searcher, cross-encoder reranker, RAG pipeline
+│   ├── services/               ← Chat, Document, IOC, and Summary services
+│   ├── summarization/          ← Threat report summarizer engine
+│   └── vectorstore/            ← FAISS & Chroma vector database wrappers
 │
-├── ui/
-│   └── dashboard.py            ← All Streamlit tabs + sidebar
+├── frontend/
+│   ├── pages/                  ← Multi-tab Streamlit dashboard implementation
+│   ├── static/                 ← Dark glassmorphic CSS stylesheet (style.css)
+│   └── streamlit_app.py        ← Frontend initialization entry point
 │
-├── static/
-│   └── style.css               ← Dark cyber-themed UI styles
-│
-└── data/
-    └── faiss_index/            ← Persisted vector index (auto-created)
+├── pdfs/                       ← Pre-packaged sample CTI threat reports (.pdf)
+└── prompts/                    ← System prompts for Q&A and Summarizer engines
 ```
 
 ---
 
-## Quick Start
+## 🚀 Quick Start
 
-### 1. Install dependencies
+### 1. Environment Setup
 
 ```bash
-# Create a virtual environment (recommended)
-python -m venv venv
-source venv/bin/activate        # Linux/Mac
-venv\Scripts\activate           # Windows
+# Clone repository
+git clone https://github.com/Yuthish231/CyberMind.git
+cd cybermind
 
-# Install packages
+# Create and activate virtual environment
+python -m venv venv
+
+# On Windows:
+venv\Scripts\activate
+# On Linux/macOS:
+source venv/bin/activate
+
+# Install dependencies
 pip install -r requirements.txt
 
-# Download spaCy NER model
+# Download spaCy model for IOC entity extraction
 python -m spacy download en_core_web_sm
 ```
 
-### 2. Setup FREE Local LLM (Choose ONE)
+### 2. Configure Environment Variables
 
-**Option A: Ollama (RECOMMENDED)**
-- Download from [ollama.ai](https://ollama.ai)
-- Run: `ollama run mistral`
-- Done! App auto-detects it.
+Copy the example environment file to `.env`:
 
-**Option B: Hugging Face FLAN-T5**
-- No setup needed, auto-downloads on first run
-- Slower on CPU but works 100% offline
+```bash
+cp .env.example .env
+```
 
-👉 **See [SETUP_FREE_LLM.md](SETUP_FREE_LLM.md) for detailed instructions!**
+Open `.env` and set your preferred LLM provider:
 
-### 3. Launch the app
+```env
+# Example: Google Gemini Setup (Recommended)
+CYBERMIND_LLM_PROVIDER=gemini
+CYBERMIND_GEMINI_API_KEY=AIzaSy...your_gemini_api_key_here
+CYBERMIND_GEMINI_MODEL=gemini-1.5-flash
+```
+
+*(For free local inference, set `CYBERMIND_LLM_PROVIDER=ollama` and run `ollama run mistral`)*
+
+### 3. Launch Application
 
 ```bash
 streamlit run app.py
 ```
 
-Open `http://localhost:8501` in your browser.
-
-**That's it! No API keys, no costs, fully offline!** 🎉
+Navigate to `http://localhost:8501` in your browser.
 
 ---
 
-## Features
+## 📊 RAG & Evaluation Pipeline
 
-| Feature | Description |
-|---------|-------------|
-| 📂 Document Ingestion | Upload PDF / TXT threat reports; auto-chunked + indexed |
-| 💬 RAG Chat | Natural language Q&A with source citations using FREE local LLMs |
-| 🔍 IOC Extraction | Regex + spaCy NER for IPs, CVEs, hashes, malware, actors |
-| 📋 Summarizer | One-click executive brief using FREE local LLMs |
-| 📁 Chunk Browser | Browse, filter, and inspect all indexed document chunks |
-| ⚙️ Configurable | Adjustable top-k, no API keys needed |
-| ⬇️ Exports | Download IOCs as CSV, summaries as Markdown |
-| 🚀 Fully Offline | Works completely offline with Ollama |
-| 💰 Cost-Free | Zero API costs, zero API keys, zero internet required |
-
----
-
-## Methodology
-
-### 1. Document Ingestion & Preprocessing
-- Supports **PDF** (pdfplumber / PyMuPDF) and **TXT/MD** formats
-- Cleans headers, footers, page numbers, TLP labels
-- Splits into overlapping chunks (500 words, 100-word overlap)
-
-### 2. Embedding & Vector Indexing
-- Uses `sentence-transformers/all-MiniLM-L6-v2` (384-dim, fast)
-- FAISS `IndexFlatIP` with L2-normalised embeddings (cosine similarity)
-- Index persisted to `data/faiss_index/` for session reuse
-
-### 3. Query Processing & Retrieval
-- Query → embedding → cosine similarity search on FAISS index
-- Returns top-k most semantically relevant chunks
-
-### 4. Response Generation
-- Retrieved chunks + query → Local LLM (Ollama Mistral or Hugging Face FLAN-T5)
-- Grounded answers with `[Source: filename, Chunk #N]` citations
-- **Completely FREE, no API costs, works offline**
-- Graceful fallback to extractive answers if no LLM available
-
-### 5. IOC Extraction (NER)
-- 12+ IOC regex patterns: IPs, domains, URLs, MD5/SHA/SHA256 hashes, CVEs, MITRE ATT&CK technique IDs, registry keys, file paths
-- Keyword matching for 30+ threat actors (APT28, Lazarus, etc.)
-- Keyword matching for 30+ malware families (Emotet, Cobalt Strike, etc.)
-- Optional spaCy ORG/PERSON/GPE entity extraction
-
----
-
-## Knowledge Sources
-
-- **Mandiant APT Reports** – APT1, APT28, APT41 public PDFs
-- **CISA Advisories** – https://www.cisa.gov/resources-tools/resources
-- **NVD/NIST CVE Database** – https://nvd.nist.gov/
-- **MITRE ATT&CK** – https://attack.mitre.org/
-- **CrowdStrike Intelligence Reports** – Publicly released research
-
----
-
-## Evaluation
-
-Run the built-in QA benchmark:
+Run the built-in cybersecurity QA benchmark script to evaluate retrieval accuracy:
 
 ```bash
-# With threat reports for context:
-python evaluate.py --report path/to/apt28_report.pdf --top-k 5
+# Evaluate against uploaded PDF threat report
+python evaluate.py --report pdfs/CyberMind_Simulated_APT44_Threat_Report.pdf --top-k 5
 
-# Without reports (tests general coverage):
+# General evaluation test
 python evaluate.py
 ```
 
-**Target:** >85% semantic accuracy on cybersecurity QA benchmark.  
-Results are saved to `eval_results.json`.
+Target benchmark accuracy: **>85% semantic QA precision** on threat intelligence queries. Results are exported to `eval_results.json`.
 
 ---
 
-## Dependencies
+## 🛡️ Security & Privacy Notice
 
-| Package | Purpose | Cost |
-|---------|---------|------|
-| `streamlit` | Web UI | FREE |
-| `sentence-transformers` | Text embeddings | FREE |
-| `faiss-cpu` | Vector similarity search | FREE |
-| `pdfplumber` / `PyMuPDF` | PDF text extraction | FREE |
-| `spacy` | Named Entity Recognition | FREE |
-| `requests` | HTTP client for Ollama | FREE |
-| `transformers` | HF models (fallback) | FREE |
-| `pandas` / `numpy` | Data handling | FREE |
-| **Ollama (external)** | Local LLM inference | **FREE** (mistral 7B) |
-| ~~`openai`~~ | ~~GPT-4o-mini~~ | ~~$$~~ ❌ REMOVED |
-| ~~`anthropic`~~ | ~~Claude~~ | ~~$$~~ ❌ REMOVED |
+- All local PDF processing and vector indexing occur on your host machine.
+- Private credentials placed in `.env` are excluded from version control via `.gitignore`. Never commit API keys to public repositories.
 
 ---
 
-## 💰 Cost Analysis
+## 📜 License
 
-**Before (with OpenAI/Claude):**
-- Chat: $0.001-$0.005 per message
-- 100 queries: $0.10-$0.50
-- 1000 queries: $1.00-$5.00
-- 10,000 queries: $10-$50
-
-**After (with Ollama/HF):**
-- Chat: $0 (completely free)
-- 100 queries: $0
-- 1000 queries: $0
-- 10,000 queries: $0
-- **Annual savings: 100%** 🎉
-
-Only costs: Your computer's electricity (~5-10W for Ollama, negligible)
-
----
-
-## License
-
-Academic project — for educational use only.
+Academic Project — Developed for NLP Mini-Project (2024–25). Educational use only.

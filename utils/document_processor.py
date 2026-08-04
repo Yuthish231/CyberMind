@@ -24,8 +24,8 @@ class DocumentProcessor:
     """Ingests PDF / TXT files, cleans text, and returns overlapping chunks."""
 
     # Chunking defaults
-    CHUNK_SIZE    = 500   # tokens / words (approximate)
-    CHUNK_OVERLAP = 100
+    CHUNK_SIZE    = 2000  # words (significantly increased for longer, meaningful sections)
+    CHUNK_OVERLAP = 300   # 30% overlap for better context continuity
 
     # ── Noise patterns to strip ───────────────────────────────────────────────
     _NOISE = re.compile(
@@ -98,7 +98,8 @@ class DocumentProcessor:
             if self._NOISE.search(line):
                 print(f"[DocProcessor.clean] Skipping noise line {i}: {line[:50]}...")
                 continue
-            if len(line) < 4:          # single chars / stray symbols
+            # Keep lines >= 2 chars (headers are important)
+            if len(line) < 2:
                 continue
             cleaned.append(line)
         print(f"[DocProcessor.clean] After cleaning: {len(cleaned)} lines remain")

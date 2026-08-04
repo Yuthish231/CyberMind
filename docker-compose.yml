@@ -1,0 +1,60 @@
+version: "3.9"
+
+services:
+  # ── Streamlit UI ──────────────────────────────────────────────────
+  cybermind-ui:
+    build: .
+    container_name: cybermind_ui
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./.env:/app/.env:ro
+    environment:
+      - CYBERMIND_LLM_PROVIDER=auto
+      - CYBERMIND_OLLAMA_URL=http://ollama:11434
+    depends_on:
+      - ollama
+    restart: unless-stopped
+    command: streamlit run frontend/streamlit_app.py
+      --server.address=0.0.0.0
+      --server.port=8501
+      --server.headless=true
+      --browser.gatherUsageStats=false
+
+  # ── FastAPI Backend ───────────────────────────────────────────────
+  cybermind-api:
+    build: .
+    container_name: cybermind_api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./.env:/app/.env:ro
+    environment:
+      - CYBERMIND_LLM_PROVIDER=auto
+      - CYBERMIND_OLLAMA_URL=http://ollama:11434
+    depends_on:
+      - ollama
+    restart: unless-stopped
+    command: uvicorn backend.api.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # ── Ollama (local LLM server) ─────────────────────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: cybermind_ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  ollama_data:
