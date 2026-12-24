@@ -98,7 +98,6 @@ streamlit run app.py
 ## 📚 More Info
 
 - **Setup details:** See `SETUP_FREE_LLM.md`
-- **What changed:** See `MIGRATION_COMPLETE.md`
 - **Project overview:** See `README.md`
 - **Test accuracy:** Run `python evaluate.py`
 

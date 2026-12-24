@@ -122,7 +122,7 @@ streamlit run app.py
 ### Example 1: Analyze an APT Report
 ```
 📂 Upload APT28_report.pdf (sidebar)
-Click "Ingest"
+Click "Process"
 
 💬 Chat:
 You: "What are the main C2 servers used?"
@@ -185,7 +185,7 @@ ollama run neural-chat:3.8b
 ### "Chat returns random answers"
 **Solution:** Make sure to:
 1. Upload PDF first (sidebar)
-2. Click "Ingest" button
+2. Click the "Process" button
 3. Wait for success message
 4. Then chat (needs context)
 
@@ -198,8 +198,6 @@ ollama run neural-chat:3.8b
 | `QUICKSTART.md` | 5-min guide | You want fastest setup |
 | `SETUP_FREE_LLM.md` | Detailed setup | You need help installing |
 | `README.md` | Project overview | You want to understand the project |
-| `COMPLETE_SUMMARY.md` | Technical deep-dive | You're curious about changes |
-| `MIGRATION_COMPLETE.md` | What changed | You were here before the refactor |
 
 ---
 
@@ -238,7 +236,7 @@ ollama run llama2              # Higher quality
 ollama run openhermes          # Sharp reasoning
 
 # Then in app:
-export OLLAMA_MODEL=neural-chat
+export CYBERMIND_LLM_MODEL=neural-chat
 streamlit run app.py
 ```
 
@@ -247,14 +245,14 @@ Ollama auto-detects NVIDIA CUDA. Just needs NVIDIA drivers.
 
 ### Custom Ollama Port
 ```bash
-export OLLAMA_URL=http://localhost:12345
-export OLLAMA_MODEL=mistral
+export CYBERMIND_OLLAMA_URL=http://localhost:12345
+export CYBERMIND_LLM_MODEL=mistral
 streamlit run app.py
 ```
 
 ### Test Quality
 ```bash
-python evaluate.py --report your_file.pdf
+python evaluate.py          # uses the bundled sample reports
 ```
 
 ---

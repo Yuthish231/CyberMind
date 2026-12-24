@@ -288,16 +288,16 @@ http://localhost:8501
 ```
 cybermind/
 ├── app.py                      # Entry point
-├── ui/
-│   └── dashboard.py           # Streamlit interface
-├── utils/
-│   ├── document_processor.py  # PDF/TXT parsing
-│   ├── vector_store.py        # FAISS indexing
-│   ├── ner_extractor.py       # IOC extraction
-│   ├── llm_handler.py         # AI inference
-│   └── summarizer.py          # Summary generation
-├── static/
-│   └── style.css              # Professional dark theme
+├── frontend/                   # Streamlit interface and theme
+├── backend/
+│   ├── ingestion/             # PDF/TXT parsing, chunking
+│   ├── vectorstore/           # FAISS indexing
+│   ├── rag/                   # Hybrid search, re-ranking, answers
+│   ├── extraction/            # IOC extraction
+│   ├── llm/                   # AI inference
+│   ├── summarization/         # Summary generation
+│   └── api/                   # REST API
+├── tests/                      # Automated tests
 ├── data/
 │   └── faiss_index/           # Vector database
 ├── requirements.txt           # Dependencies
@@ -346,8 +346,6 @@ cybermind/
 
 - **Setup Guide:** See `SETUP_FREE_LLM.md`
 - **Quick Start:** See `QUICKSTART.md`
-- **IOC Formats:** See `IOC_SEARCH_GUIDE.md`
-- **Technical Details:** See `COMPLETE_SUMMARY.md`
 - **README:** See `README.md`
 
 ---

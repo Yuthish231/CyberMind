@@ -41,7 +41,7 @@ ollama run openhermes           # Sharp, reasoning
 **Changing Models:**
 ```bash
 # Set environment variable before running CyberMind
-export OLLAMA_MODEL=neural-chat
+export CYBERMIND_LLM_MODEL=neural-chat
 streamlit run app.py
 ```
 
@@ -143,7 +143,7 @@ ollama list
 ollama pull neural-chat
 
 # Use it
-export OLLAMA_MODEL=neural-chat
+export CYBERMIND_LLM_MODEL=neural-chat
 streamlit run app.py
 ```
 
@@ -200,15 +200,7 @@ If you have NVIDIA GPU + CUDA:
 ollama run mistral
 ```
 
-### 2. Customize Ollama
-Create `.ollama` config (requires Ollama dev setup) or use:
-```bash
-# Custom temperature (more creative)
-# Note: Ollama doesn't expose temp in API easily, use env
-export OLLAMA_TEMP=0.7
-```
-
-### 3. Multi-Model Setup
+### 2. Multi-Model Setup
 Run different Ollama instances on different ports:
 ```bash
 # Terminal 1
@@ -218,11 +210,11 @@ OLLAMA_HOST=localhost:11434 ollama run mistral
 OLLAMA_HOST=localhost:11435 ollama run neural-chat
 
 # Then point CyberMind to one:
-export OLLAMA_URL=http://localhost:11434
+export CYBERMIND_OLLAMA_URL=http://localhost:11434
 streamlit run app.py
 ```
 
-### 4. Monitor Ollama
+### 3. Monitor Ollama
 ```bash
 # See running model
 ollama list
@@ -260,11 +252,11 @@ ollama stop mistral
 Test CyberMind on sample cybersecurity questions:
 
 ```bash
-# With a threat report
-python evaluate.py --report sample_report.pdf --top-k 5
-
-# Without (tests general knowledge)
+# On the bundled sample reports
 python evaluate.py
+
+# On your own report, with your own questions (format: see evaluate.py)
+python evaluate.py --report my_report.pdf --qa my_questions.json
 ```
 
 Target: >85% accuracy on cybersecurity QA benchmark.
@@ -274,7 +266,7 @@ Target: >85% accuracy on cybersecurity QA benchmark.
 ## ❓ FAQ
 
 **Q: Can I use OpenAI/Claude anymore?**  
-A: No, we removed those. They cost money! Ollama is free and better for your use case.
+A: Yes, as an option: install `openai` or `anthropic` and set the key in `.env` (see `.env.example`). Google Gemini has a free tier. None of them is needed to run CyberMind.
 
 **Q: Will answers be as good?**  
 A: Mistral 7B is surprisingly good. For threat intelligence (factual, grounded), it's often better than you'd expect.
