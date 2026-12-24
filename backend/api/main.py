@@ -6,10 +6,9 @@ REST API for the threat intelligence platform.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Optional
+from typing import Annotated
 
-from fastapi import FastAPI, File, UploadFile, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.api.schemas import (
@@ -22,136 +21,75 @@ from backend.api.schemas import (
     SummaryRequest,
     SummaryResponse,
 )
-from backend.config.settings import PROMPTS_DIR, get_settings
-from backend.embeddings.factory import create_embeddings
-from backend.extraction.ioc_extractor import IOCExtractor
-from backend.ingestion.chunker import SemanticChunker
-from backend.ingestion.processor import DocumentProcessor
-from backend.knowledge_graph.graph import KnowledgeGraph
-from backend.llm.factory import create_llm
-from backend.rag.pipeline import RAGPipeline
-from backend.services.chat_service import ChatService
-from backend.services.document_service import DocumentService
+from backend.bootstrap import Components, build_components
+from backend.config.settings import get_settings
+from backend.ingestion.processor import DocumentError
 from backend.services.ioc_service import IOCService
-from backend.services.summary_service import SummaryService
-from backend.summarization.summarizer import Summarizer
-from backend.vectorstore.factory import create_vector_store
-
-
-# ── Globals ───────────────────────────────────────────────────────────────────
-_components: dict = {}
-
-
-def _init_components() -> dict:
-    """Initialize all backend components."""
-    s = get_settings()
-
-    embeddings = create_embeddings(s.embedding_model)
-    vector_store = create_vector_store(
-        backend=s.vectorstore_backend,
-        dimension=embeddings.dimension,
-        index_dir=s.vectorstore_path,
-    )
-    llm = create_llm(settings=s)
-    knowledge_graph = KnowledgeGraph()
-
-    rag = RAGPipeline(embeddings=embeddings, vector_store=vector_store, llm=llm, settings=s)
-
-    processor = DocumentProcessor()
-    chunker = SemanticChunker(
-        chunk_size=s.chunk_size,
-        chunk_overlap=s.chunk_overlap,
-        parent_chunk_size=s.parent_chunk_size,
-        child_chunk_size=s.child_chunk_size,
-    )
-
-    doc_service = DocumentService(
-        processor=processor,
-        chunker=chunker,
-        embeddings=embeddings,
-        vector_store=vector_store,
-        knowledge_graph=knowledge_graph,
-        hybrid_searcher=rag.hybrid_searcher,
-        settings=s,
-    )
-
-    chat_service = ChatService(rag_pipeline=rag, history_limit=s.chat_history_limit)
-    ioc_service = IOCService(extractor=IOCExtractor(), knowledge_graph=knowledge_graph)
-    summary_service = SummaryService(
-        summarizer=Summarizer(llm=llm, prompts_dir=PROMPTS_DIR)
-    )
-
-    return {
-        "embeddings": embeddings,
-        "vector_store": vector_store,
-        "llm": llm,
-        "knowledge_graph": knowledge_graph,
-        "doc_service": doc_service,
-        "chat_service": chat_service,
-        "ioc_service": ioc_service,
-        "summary_service": summary_service,
-        "settings": s,
-    }
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _components
-    _components = _init_components()
+    app.state.components = build_components()
     yield
-    _components.clear()
 
+
+def components(request: Request) -> Components:
+    return request.app.state.components
+
+
+Comps = Annotated[Components, Depends(components)]
 
 # ── App ───────────────────────────────────────────────────────────────────────
 app = FastAPI(
     title="CyberMind API",
     description="AI-powered Threat Intelligence Platform",
-    version="2.0.0",
+    version=get_settings().app_version,
     lifespan=lifespan,
 )
 
+# Any origin may read the API, so credentials must stay off (browsers would
+# otherwise let any website act with a signed-in user's cookies).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+# Endpoints are plain functions: FastAPI runs them in worker threads, so a slow
+# ingestion or LLM call does not block /api/health and every other request.
+
 
 # ── Health ────────────────────────────────────────────────────────────────────
 @app.get("/api/health", response_model=HealthResponse)
-async def health():
-    vs = _components.get("vector_store")
-    llm = _components.get("llm")
+def health(c: Comps):
+    count = c.vector_store.count
     return HealthResponse(
         status="ok",
-        version="2.0.0",
-        llm_provider=llm.provider_name if llm else "none",
-        llm_model=llm.model_name if llm else "none",
-        documents_indexed=vs.count if vs else 0,
-        vector_store_ready=vs.is_ready if vs else False,
+        version=c.settings.app_version,
+        llm_provider=c.llm.provider_name,
+        llm_model=c.llm.model_name,
+        documents_indexed=len(c.vector_store.get_sources()),
+        chunks_indexed=count,
+        vector_store_ready=count > 0,
     )
 
 
 # ── Documents ─────────────────────────────────────────────────────────────────
 @app.post("/api/documents/upload", response_model=DocumentResponse)
-async def upload_document(file: UploadFile = File(...)):
-    s = _components["settings"]
-    if file.filename:
-        ext = Path(file.filename).suffix.lower()
-        if ext not in s.allowed_extensions:
-            raise HTTPException(400, f"Unsupported file type: {ext}")
-
-    content = await file.read()
-    if len(content) > s.max_upload_size_mb * 1024 * 1024:
-        raise HTTPException(400, f"File too large (max {s.max_upload_size_mb}MB)")
-
-    doc_service: DocumentService = _components["doc_service"]
-    total, was_dup, stats = doc_service.ingest_file(content, file.filename or "upload")
+def upload_document(file: UploadFile, c: Comps):
+    filename = file.filename or "upload"
+    limit_mb = c.settings.max_upload_size_mb
+    if (file.size or 0) > limit_mb * 1024 * 1024:
+        raise HTTPException(400, f"File too large (max {limit_mb} MB)")
+    try:
+        total, was_dup, stats = c.doc_service.ingest_file(file.file.read(), filename)
+    except DocumentError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     return DocumentResponse(
-        filename=file.filename or "upload",
+        filename=stats.get("source", filename),
         chunks_created=stats.get("num_chunks", 0),
         total_chunks=total,
         was_duplicate=was_dup,
@@ -160,25 +98,22 @@ async def upload_document(file: UploadFile = File(...)):
 
 
 @app.get("/api/documents")
-async def list_documents():
-    doc_service: DocumentService = _components["doc_service"]
-    return doc_service.get_indexed_documents()
+def list_documents(c: Comps) -> dict[str, int]:
+    return c.doc_service.get_indexed_documents()
 
 
 @app.delete("/api/documents")
-async def clear_documents():
-    doc_service: DocumentService = _components["doc_service"]
-    doc_service.clear()
+def clear_documents(c: Comps):
+    c.doc_service.clear()
     return {"status": "cleared"}
 
 
 # ── Chat ──────────────────────────────────────────────────────────────────────
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest):
-    chat_service: ChatService = _components["chat_service"]
-    result = chat_service.chat(
+def chat(request: ChatRequest, c: Comps):
+    result = c.chat_service.chat(
         query=request.query,
-        history=request.history,
+        history=[turn.model_dump() for turn in request.history],
         top_k=request.top_k,
     )
     return ChatResponse(
@@ -195,54 +130,43 @@ async def chat(request: ChatRequest):
 
 # ── IOC Extraction ────────────────────────────────────────────────────────────
 @app.post("/api/ioc/extract", response_model=IOCResponse)
-async def extract_iocs(request: IOCRequest):
-    ioc_service: IOCService = _components["ioc_service"]
-
-    if request.text:
-        iocs = ioc_service.extract_from_text(request.text)
+def extract_iocs(request: IOCRequest, c: Comps):
+    if request.text and request.text.strip():
+        analysis = c.ioc_service.analyze_text(request.text)
     elif request.from_all_documents:
-        vs = _components["vector_store"]
-        iocs = ioc_service.extract_from_chunks(vs.get_all_metadata())
+        analysis = c.ioc_service.analyze_chunks(c.vector_store.get_all_metadata())
     else:
         raise HTTPException(400, "Provide text or set from_all_documents=true")
 
     return IOCResponse(
-        iocs=iocs,
-        total_count=IOCService.get_ioc_count(iocs),
-        categories=len(iocs),
-        threat_graph=ioc_service.get_threat_graph(),
+        iocs=analysis.iocs,
+        total_count=IOCService.get_ioc_count(analysis.iocs),
+        categories=len(analysis.iocs),
+        threat_graph=analysis.threat_graph,
     )
 
 
 # ── Summarization ─────────────────────────────────────────────────────────────
 @app.post("/api/summary", response_model=SummaryResponse)
-async def summarize(request: SummaryRequest):
-    vs = _components["vector_store"]
-    summary_service: SummaryService = _components["summary_service"]
-
-    if not vs.is_ready:
+def summarize(request: SummaryRequest, c: Comps):
+    chunks = c.vector_store.get_all_metadata()
+    if not chunks:
         raise HTTPException(400, "No documents indexed")
 
-    chunks = vs.get_all_metadata()
-    if request.template:
-        text = summary_service.summarize_with_template(
-            chunks, request.template, request.max_chunks
-        )
-    else:
-        text = summary_service.summarize_chunks(chunks, request.max_chunks)
+    template = request.template or "executive_brief"
+    # Checked against the known names: the template name becomes a file name.
+    if template not in c.summary_service.available_templates:
+        known = ", ".join(c.summary_service.available_templates)
+        raise HTTPException(400, f"Unknown template. Available: {known}")
 
-    return SummaryResponse(
-        summary=text,
-        chunks_analyzed=min(len(chunks), request.max_chunks),
-        template_used=request.template,
-    )
+    summary, analyzed = c.summary_service.summarize(chunks, template, request.max_chunks)
+    return SummaryResponse(summary=summary, chunks_analyzed=analyzed, template_used=template)
 
 
 # ── Knowledge Graph ───────────────────────────────────────────────────────────
 @app.get("/api/knowledge-graph")
-async def get_knowledge_graph():
-    kg: KnowledgeGraph = _components["knowledge_graph"]
+def get_knowledge_graph(c: Comps):
     return {
-        "graph": kg.to_dict(),
-        "stats": kg.get_stats(),
+        "graph": c.knowledge_graph.to_dict(),
+        "stats": c.knowledge_graph.get_stats(),
     }

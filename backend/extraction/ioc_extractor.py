@@ -1,87 +1,167 @@
 """
-IOC Extractor — Refactored from utils/ner_extractor.py
-Extended with additional IOC types and structured output.
+IOC Extractor
+Regex + optional spaCy NER extraction of Indicators of Compromise.
 """
 
 from __future__ import annotations
 
-import re
+import ipaddress
+import logging
 from collections import defaultdict
-from typing import Any, Dict, List
+from functools import lru_cache
+from typing import Any
 
-from backend.extraction.patterns import (
-    ACTOR_RE,
-    MALWARE_RE,
-    PATTERNS,
+from backend.extraction.patterns import PATTERNS, find_malware, find_threat_actors, refang
+
+logger = logging.getLogger(__name__)
+
+# Case does not matter for these, so "cve-2021-1" and "CVE-2021-1" are one indicator.
+_UPPER = {"CVE ID", "CWE ID", "CAPEC ID"}
+_LOWER = {"Domain", "Email", "MD5 Hash", "SHA1 Hash", "SHA256 Hash", "IPv6 Address"}
+
+# Table labels and technical acronyms the NER model mistakes for organisations.
+_NER_NOISE = set(
+    [
+        "ip",
+        "address",
+        "domain",
+        "url",
+        "malware",
+        "file",
+        "hash",
+        "threat",
+        "actor",
+        "utc",
+        "mfa",
+        "pdf",
+        "dll",
+        "dns",
+        "rdp",
+        "vpn",
+        "smb",
+        "wmi",
+        "sftp",
+        "ioc",
+        "iocs",
+        "ttp",
+        "ttps",
+        "apt",
+        "rce",
+        "c2",
+        "http",
+        "https",
+        "ssl",
+        "tls",
+        "siem",
+        "edr",
+        "soc",
+        "cve",
+        "cvss",
+        "md5",
+        "sha1",
+        "sha256",
+        "mitre",
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "deployed",
+        "compromise",
+        "admin",
+    ]
 )
+
+
+@lru_cache(maxsize=1)
+def _load_spacy() -> Any:
+    """Load the NER model once per process (None when it is not installed)."""
+    try:
+        import spacy
+
+        return spacy.load(
+            "en_core_web_sm", disable=["tagger", "parser", "attribute_ruler", "lemmatizer"]
+        )
+    except (ImportError, OSError) as exc:
+        logger.info("spaCy NER disabled: %s", exc)
+        return None
 
 
 class IOCExtractor:
     """Extract Indicators of Compromise from text."""
 
-    def extract(self, text: str) -> Dict[str, List[str]]:
+    def extract(self, text: str) -> dict[str, list[str]]:
         """Extract IOCs from text. Returns dict: ioc_type → sorted unique values."""
-        results: Dict[str, List[str]] = defaultdict(list)
+        text = refang(text)
+        results: dict[str, set[str]] = defaultdict(set)
 
-        # Regex-based extraction
         for label, pattern in PATTERNS.items():
-            try:
-                matches = pattern.findall(text)
-                if matches:
-                    flat = [m[0] if isinstance(m, tuple) else m for m in matches]
-                    results[label].extend(flat)
-            except Exception:
-                continue
+            for match in pattern.finditer(text):
+                value = next((g for g in match.groups() if g), match.group())
+                value = self._clean(label, value)
+                if value:
+                    results[label].add(value)
 
-        # Keyword-based threat actors & malware
-        actors = ACTOR_RE.findall(text)
-        malware = MALWARE_RE.findall(text)
-        if actors:
-            results["Threat Actor"].extend(actors)
-        if malware:
-            results["Malware"].extend(malware)
-
-        # Optional spaCy NER
+        results["Threat Actor"].update(find_threat_actors(text))
+        results["Malware"].update(find_malware(text))
         self._spacy_extract(text, results)
 
-        # Deduplicate & sort
-        return {k: sorted(set(v)) for k, v in results.items() if v}
+        return {k: sorted(v) for k, v in results.items() if v}
 
-    def extract_from_chunks(self, chunks: List[Dict[str, Any]]) -> Dict[str, List[str]]:
+    def extract_from_chunks(self, chunks: list[dict[str, Any]]) -> dict[str, list[str]]:
         """Aggregate IOC extraction across multiple document chunks."""
-        combined: Dict[str, List[str]] = defaultdict(list)
+        combined: dict[str, set[str]] = defaultdict(set)
         for chunk in chunks:
-            text = chunk.get("text", "")
-            if not text:
-                continue
-            result = self.extract(text)
-            for ioc_type, values in result.items():
-                combined[ioc_type].extend(values)
-        return {k: sorted(set(v)) for k, v in combined.items() if v}
+            for ioc_type, values in self.extract(chunk.get("text", "")).items():
+                combined[ioc_type].update(values)
+        return {k: sorted(v) for k, v in combined.items()}
 
     @staticmethod
-    def _spacy_extract(text: str, results: Dict[str, List[str]]) -> None:
-        try:
-            import spacy
+    def _clean(label: str, value: str) -> str:
+        """Normalise a match; returns "" when it is not a real indicator."""
+        if label in {"URL", "Registry Key"} or label.startswith("File Path"):
+            value = value.rstrip(".,;:!?")
+            # "(see http://evil.com/x)" — drop a bracket the value never opened
+            for opening, closing in ("()", "[]", "{}"):
+                while value.endswith(closing) and value.count(closing) > value.count(opening):
+                    value = value[:-1].rstrip(".,;:!?")
+        elif label == "IPv6 Address":
             try:
-                nlp = spacy.load("en_core_web_sm")
-                doc = nlp(text[:50_000])
-                for ent in doc.ents:
-                    if ent.label_ in {"ORG", "PERSON", "GPE"}:
-                        results[f"NER:{ent.label_}"].append(ent.text)
-            except OSError:
-                pass
-        except ImportError:
-            pass
+                ip = ipaddress.IPv6Address(value)
+            except ValueError:
+                return ""
+            if ip.is_unspecified:
+                return ""
+        if label in _UPPER:
+            return value.upper()
+        if label in _LOWER:
+            return value.lower()
+        return value
 
     @staticmethod
-    def get_ioc_count(iocs: Dict[str, List[str]]) -> int:
-        return sum(len(v) for v in iocs.values())
+    def _spacy_extract(text: str, results: dict[str, set[str]]) -> None:
+        nlp = _load_spacy()
+        if nlp is None:
+            return
+        known = {v.lower() for values in results.values() for v in values}
+        for ent in nlp(text[:50_000]).ents:
+            name = " ".join(ent.text.split()).strip(" -|:;,.()[]•")
+            # Indicators and table fragments are not organisations, people or places
+            if (
+                ent.label_ in {"ORG", "PERSON", "GPE"}
+                and len(name) > 2
+                and "\n" not in ent.text
+                and " - " not in name
+                and not any(c.isdigit() or c in "/\\_|:&@" for c in name)
+                and name.lower() not in known
+                and not _NER_NOISE.intersection(name.lower().split())
+            ):
+                results[f"NER:{ent.label_}"].add(name)
 
     @staticmethod
-    def to_flat_list(iocs: Dict[str, List[str]]) -> List[Dict[str, str]]:
-        rows = []
-        for ioc_type, values in iocs.items():
-            for val in values:
-                rows.append({"type": ioc_type, "value": val})
-        return rows
+    def get_ioc_count(iocs: dict[str, list[str]]) -> int:
+        """Indicators only: "NER:" categories are names mentioned, not indicators."""
+        return sum(len(v) for k, v in iocs.items() if not k.startswith("NER:"))
+
+    @staticmethod
+    def to_flat_list(iocs: dict[str, list[str]]) -> list[dict[str, str]]:
+        return [{"type": t, "value": v} for t, values in iocs.items() for v in values]

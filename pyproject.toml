@@ -5,6 +5,9 @@ target-version = ["py312"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["ui", "utils"]  # legacy v1 code, not used by the app
+
+[tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "TID"]
 ignore = ["E501", "B008"]
 
@@ -21,10 +24,13 @@ addopts = "-v --tb=short"
 
 [build-system]
 requires = ["setuptools>=67.0", "wheel"]
-build-backend = "setuptools.backends.legacy:build"
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "cybermind"
 version = "2.0.0"
 description = "AI-Powered Threat Intelligence Platform"
 requires-python = ">=3.12"
+
+[tool.setuptools.packages.find]
+include = ["backend*", "frontend*"]

@@ -1,3 +1,3 @@
-from backend.config.settings import get_settings, Settings
+from backend.config.settings import Settings, get_settings
 
 __all__ = ["get_settings", "Settings"]

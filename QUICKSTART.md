@@ -118,8 +118,9 @@ streamlit run app.py
 python evaluate.py
 
 # Custom Ollama settings
-export OLLAMA_MODEL=llama2
-export OLLAMA_URL=http://localhost:11434
+export CYBERMIND_LLM_PROVIDER=ollama
+export CYBERMIND_LLM_MODEL=llama3
+export CYBERMIND_OLLAMA_URL=http://localhost:11434
 streamlit run app.py
 ```
 

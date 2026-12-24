@@ -1,15 +1,17 @@
 """
 FAISS Vector Store Implementation
-Refactored from the original utils/vector_store.py.
 Uses JSON for metadata persistence (replacing pickle for safety).
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
+import logging
+import os
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 import numpy as np
 
@@ -19,237 +21,254 @@ from backend.vectorstore.base import (
     VectorStoreProtocol,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class FAISSVectorStore(VectorStoreProtocol):
-    """FAISS-backed vector store with JSON metadata persistence."""
+    """FAISS-backed vector store with JSON metadata persistence.
 
-    def __init__(self, index_dir: str, dimension: int = 384):
-        self._dir = Path(index_dir)
+    The UI and the API can share one index directory from separate processes, so
+    every public operation first picks up changes another process has saved.
+    """
+
+    def __init__(self, index_dir: str, dimension: int = 384, embedding_model: str = ""):
+        import faiss
+
+        path = Path(index_dir)
+        if not path.is_absolute():
+            from backend.config.settings import PROJECT_ROOT
+
+            path = (PROJECT_ROOT / path).resolve()
+        self._dir = path
         self._dir.mkdir(parents=True, exist_ok=True)
         self._dim = dimension
+        self._embedding_model = embedding_model
 
         self._index_file = self._dir / "index.faiss"
         self._meta_file = self._dir / "metadata.json"
         self._docs_file = self._dir / "indexed_docs.json"
+        self._info_file = self._dir / "index_info.json"
 
-        self._index = None
-        self._metadata: List[Dict[str, Any]] = []
-        self._indexed_hashes: Set[str] = set()
+        self._faiss = faiss
+        self._lock = threading.RLock()
+        self._index = faiss.IndexFlatIP(dimension)
+        self._metadata: list[dict[str, Any]] = []
+        # Hashes of documents stored before chunks carried their own doc_hash.
+        self._legacy_hashes: set[str] = set()
+        self._version = 0
+        self._stamp: tuple | None = None
+        self.needs_reindex = False
+        self._sync()
 
-        self._faiss = self._try_import_faiss()
-        self._load()
+    # ── Persistence ───────────────────────────────────────────────────────────
 
-    @staticmethod
-    def _try_import_faiss():
+    def _disk_stamp(self) -> tuple | None:
         try:
-            import faiss
-            return faiss
-        except ImportError:
+            stat = self._meta_file.stat()
+            return stat.st_mtime_ns, stat.st_size
+        except FileNotFoundError:
             return None
 
-    def _load(self) -> None:
-        """Load persisted index + metadata from disk."""
-        faiss = self._faiss
-        if faiss and self._index_file.exists() and self._meta_file.exists():
-            try:
-                self._index = faiss.read_index(str(self._index_file))
-                with open(self._meta_file, "r", encoding="utf-8") as f:
-                    self._metadata = json.load(f)
-                if self._docs_file.exists():
-                    with open(self._docs_file, "r", encoding="utf-8") as f:
-                        self._indexed_hashes = set(json.load(f))
-            except Exception as exc:
-                print(f"[FAISS] Could not load saved index: {exc}")
+    def _sync(self) -> None:
+        """Load from disk if the saved files are not the ones already in memory."""
+        stamp = self._disk_stamp()
+        if stamp == self._stamp:
+            return
+        self._stamp = stamp
+        self._version += 1
+        self._index = self._faiss.IndexFlatIP(self._dim)
+        self._metadata = []
+        self._legacy_hashes = set()
+        self.needs_reindex = False
+        if stamp is None:
+            return
+
+        try:
+            self._metadata = json.loads(self._meta_file.read_text(encoding="utf-8"))
+            if self._docs_file.exists():
+                self._legacy_hashes = set(json.loads(self._docs_file.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as exc:
+            logger.error("Could not read saved chunks in %s: %s", self._dir, exc)
+            self._metadata = []
+            return
+
+        # The chunk text is the source of truth; vectors that do not line up with it
+        # (other embedding model, damaged file) are flagged to be recomputed.
+        try:
+            raw = np.frombuffer(self._index_file.read_bytes(), dtype=np.uint8)
+            index = self._faiss.deserialize_index(raw)
+            model = self._embedding_model
+            if self._info_file.exists():
+                info = json.loads(self._info_file.read_text(encoding="utf-8"))
+                model = info.get("embedding_model", model)
+            usable = (
+                index.ntotal == len(self._metadata)
+                and index.d == self._dim
+                and model == self._embedding_model
+            )
+        except Exception as exc:
+            logger.warning("Could not read %s: %s", self._index_file, exc)
+            usable = False
+        if usable:
+            self._index = index
+        elif self._metadata:
+            logger.warning("Saved vectors do not match the stored chunks; re-embedding needed")
+            self.needs_reindex = True
 
     def _save(self) -> None:
-        """Persist index + metadata to disk."""
-        faiss = self._faiss
-        if faiss and self._index is not None:
-            faiss.write_index(self._index, str(self._index_file))
-            with open(self._meta_file, "w", encoding="utf-8") as f:
-                json.dump(self._metadata, f, ensure_ascii=False)
-            with open(self._docs_file, "w", encoding="utf-8") as f:
-                json.dump(list(self._indexed_hashes), f)
+        """Persist everything, replacing each file atomically (metadata last)."""
+        info = {"embedding_model": self._embedding_model, "dimension": self._dim}
+        self._write(self._index_file, self._faiss.serialize_index(self._index).tobytes())
+        self._write(self._info_file, json.dumps(info).encode())
+        self._write(self._docs_file, json.dumps(sorted(self._legacy_hashes)).encode())
+        self._write(self._meta_file, json.dumps(self._metadata, ensure_ascii=False).encode("utf-8"))
+        self._stamp = self._disk_stamp()
+        self._version += 1
+
+    @staticmethod
+    def _write(path: Path, data: bytes) -> None:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_bytes(data)
+        for attempt in range(10):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:  # Windows: another process is reading the file
+                if attempt == 9:
+                    raise
+                time.sleep(0.05)
+
+    def _normalized(self, embeddings: np.ndarray) -> np.ndarray:
+        emb = np.array(embeddings, dtype=np.float32, order="C")  # copy: normalised in place
+        if emb.ndim != 2 or emb.shape[1] != self._dim:
+            raise ValueError(f"Expected embeddings of shape (N, {self._dim}), got {emb.shape}")
+        self._faiss.normalize_L2(emb)
+        return emb
 
     # ── Public API ────────────────────────────────────────────────────────────
 
     def add(
         self,
-        texts: List[str],
+        texts: list[str],
         embeddings: np.ndarray,
-        metadatas: List[Dict[str, Any]],
+        metadatas: list[dict[str, Any]],
     ) -> int:
-        faiss = self._faiss
-        if faiss is None:
-            # Brute-force fallback: store embeddings in metadata
-            for i, meta in enumerate(metadatas):
-                meta["_emb"] = embeddings[i].tolist()
+        if not len(texts) == len(embeddings) == len(metadatas):
+            raise ValueError("texts, embeddings and metadatas must have the same length")
+        emb = self._normalized(embeddings)
+        with self._lock:
+            self._sync()
+            if self.needs_reindex:
+                raise RuntimeError("Saved vectors are stale; call reindex() before adding")
+            self._index.add(emb)
             self._metadata.extend(metadatas)
             self._save()
             return len(self._metadata)
 
-        if self._index is None:
-            self._index = faiss.IndexFlatIP(self._dim)
-
-        emb = embeddings.astype(np.float32).copy()
-        faiss.normalize_L2(emb)
-        self._index.add(emb)
-        self._metadata.extend(metadatas)
-        self._save()
-        return len(self._metadata)
+    def reindex(self, embeddings: np.ndarray) -> None:
+        """Replace all vectors with fresh ones for the stored chunks, in order."""
+        emb = self._normalized(embeddings)
+        with self._lock:
+            if len(emb) != len(self._metadata):
+                raise ValueError("reindex() needs one embedding per stored chunk")
+            self._index = self._faiss.IndexFlatIP(self._dim)
+            self._index.add(emb)
+            self.needs_reindex = False
+            self._save()
 
     def search(
         self,
         query_embedding: np.ndarray,
         top_k: int = 5,
-        metadata_filter: Optional[MetadataFilter] = None,
-    ) -> List[SearchResult]:
-        if not self._metadata:
-            return []
+        metadata_filter: MetadataFilter | None = None,
+    ) -> list[SearchResult]:
+        with self._lock:
+            self._sync()
+            if self._index.ntotal == 0:
+                return []
+            # Filtering happens after the vector search, so rank everything then.
+            fetch_k = self._index.ntotal if metadata_filter else min(top_k, self._index.ntotal)
+            scores, indices = self._index.search(self._normalized(query_embedding), fetch_k)
 
-        faiss = self._faiss
-        q_emb = query_embedding.astype(np.float32).copy()
-
-        if faiss and self._index is not None:
-            faiss.normalize_L2(q_emb)
-            # Retrieve more than top_k to allow post-filtering
-            fetch_k = min(top_k * 3, len(self._metadata))
-            scores, indices = self._index.search(q_emb, fetch_k)
-
-            results = []
-            for score, idx in zip(scores[0], indices[0]):
+            results: list[SearchResult] = []
+            for score, idx in zip(scores[0], indices[0], strict=True):
                 if idx == -1:
                     continue
                 meta = self._metadata[idx]
-                if metadata_filter and not self._matches_filter(meta, metadata_filter):
+                if metadata_filter and not metadata_filter.matches(meta):
                     continue
-                results.append(SearchResult(
-                    text=meta["text"],
-                    source=meta.get("source", "unknown"),
-                    chunk_id=meta.get("chunk_id", 0),
-                    score=float(score),
-                    metadata=meta,
-                ))
+                results.append(
+                    SearchResult(
+                        text=meta["text"],
+                        source=meta.get("source", "unknown"),
+                        chunk_id=meta.get("chunk_id", 0),
+                        score=float(score),
+                        metadata=meta,
+                    )
+                )
                 if len(results) >= top_k:
                     break
             return results
-        else:
-            return self._brute_force_search(q_emb[0], top_k, metadata_filter)
 
     def delete(self, source: str) -> int:
-        """Delete all chunks from a source. Requires full re-index."""
-        before = len(self._metadata)
-        self._metadata = [m for m in self._metadata if m.get("source") != source]
-        deleted = before - len(self._metadata)
-        if deleted > 0:
-            self._rebuild_index()
-        return deleted
+        """Delete all chunks from a source, keeping every other document searchable."""
+        with self._lock:
+            self._sync()
+            keep = [i for i, m in enumerate(self._metadata) if m.get("source") != source]
+            deleted = len(self._metadata) - len(keep)
+            if deleted == 0:
+                return 0
+            if not self.needs_reindex:
+                vectors = self._index.reconstruct_n(0, self._index.ntotal)[keep]
+                self._index = self._faiss.IndexFlatIP(self._dim)
+                if keep:
+                    self._index.add(vectors)
+            self._metadata = [self._metadata[i] for i in keep]
+            # Old hashes do not say which document they belong to; drop them so the
+            # deleted one can be uploaded again.
+            self._legacy_hashes = set()
+            self._save()
+            return deleted
 
     def clear(self) -> None:
-        self._index = None
-        self._metadata = []
-        self._indexed_hashes = set()
-        for f in [self._index_file, self._meta_file, self._docs_file]:
-            if f.exists():
-                f.unlink()
+        with self._lock:
+            for f in (self._meta_file, self._index_file, self._docs_file, self._info_file):
+                f.unlink(missing_ok=True)
+            self._index = self._faiss.IndexFlatIP(self._dim)
+            self._metadata = []
+            self._legacy_hashes = set()
+            self.needs_reindex = False
+            self._stamp = None
+            self._version += 1
 
     @property
     def count(self) -> int:
-        return len(self._metadata)
+        return len(self.get_all_metadata())
 
     @property
     def is_ready(self) -> bool:
-        return len(self._metadata) > 0
+        return self.count > 0
 
-    def get_all_metadata(self) -> List[Dict[str, Any]]:
-        return self._metadata
+    @property
+    def version(self) -> int:
+        with self._lock:
+            self._sync()
+            return self._version
 
-    def get_sources(self) -> Dict[str, int]:
-        counts: Dict[str, int] = {}
-        for m in self._metadata:
+    def get_all_metadata(self) -> list[dict[str, Any]]:
+        with self._lock:
+            self._sync()
+            return list(self._metadata)
+
+    def get_sources(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for m in self.get_all_metadata():
             src = m.get("source", "unknown")
             counts[src] = counts.get(src, 0) + 1
         return counts
 
-    # ── Document hashing (deduplication) ──────────────────────────────────────
-
-    def compute_doc_hash(self, texts: List[str]) -> str:
-        combined = "".join(texts)
-        return hashlib.md5(combined.encode()).hexdigest()
-
     def is_document_indexed(self, doc_hash: str) -> bool:
-        return doc_hash in self._indexed_hashes
-
-    def mark_document_indexed(self, doc_hash: str) -> None:
-        self._indexed_hashes.add(doc_hash)
-        self._save()
-
-    # ── Internal helpers ──────────────────────────────────────────────────────
-
-    @staticmethod
-    def _matches_filter(meta: Dict[str, Any], filt: MetadataFilter) -> bool:
-        if filt.source and filt.source.lower() not in meta.get("source", "").lower():
-            return False
-        if filt.malware_family:
-            families = meta.get("malware_families", [])
-            if not any(filt.malware_family.lower() in f.lower() for f in families):
-                return False
-        if filt.threat_actor:
-            actors = meta.get("threat_actors", [])
-            if not any(filt.threat_actor.lower() in a.lower() for a in actors):
-                return False
-        if filt.cve:
-            cves = meta.get("cves", [])
-            if not any(filt.cve.upper() in c.upper() for c in cves):
-                return False
-        if filt.attack_tactic:
-            tactics = meta.get("attack_tactics", [])
-            if not any(filt.attack_tactic.lower() in t.lower() for t in tactics):
-                return False
-        if filt.attack_technique:
-            techniques = meta.get("attack_techniques", [])
-            if not any(filt.attack_technique.upper() in t.upper() for t in techniques):
-                return False
-        return True
-
-    def _brute_force_search(
-        self,
-        q_emb: np.ndarray,
-        top_k: int,
-        metadata_filter: Optional[MetadataFilter],
-    ) -> List[SearchResult]:
-        scored = []
-        for meta in self._metadata:
-            emb = np.array(meta.get("_emb", []), dtype=np.float32)
-            if emb.size == 0:
-                continue
-            if metadata_filter and not self._matches_filter(meta, metadata_filter):
-                continue
-            score = float(np.dot(q_emb, emb))
-            scored.append((score, meta))
-        scored.sort(key=lambda x: x[0], reverse=True)
-
-        results = []
-        for score, meta in scored[:top_k]:
-            results.append(SearchResult(
-                text=meta["text"],
-                source=meta.get("source", "unknown"),
-                chunk_id=meta.get("chunk_id", 0),
-                score=score,
-                metadata={k: v for k, v in meta.items() if k != "_emb"},
-            ))
-        return results
-
-    def _rebuild_index(self) -> None:
-        """Rebuild FAISS index from remaining metadata (after deletion)."""
-        faiss = self._faiss
-        if faiss is None:
-            return
-        self._index = faiss.IndexFlatIP(self._dim)
-        if not self._metadata:
-            self._save()
-            return
-        # Re-embed would be needed, but we don't store raw embeddings in FAISS mode
-        # For now, clear the index — documents need to be re-ingested after deletion
-        print("[FAISS] Index rebuild requires re-ingestion of remaining documents")
-        self._save()
+        metadata = self.get_all_metadata()
+        return doc_hash in self._legacy_hashes or any(
+            m.get("doc_hash") == doc_hash for m in metadata
+        )

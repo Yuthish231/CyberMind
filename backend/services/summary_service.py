@@ -4,9 +4,19 @@ Summary Service — Orchestrates document summarization.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any
 
 from backend.summarization.summarizer import Summarizer
+
+TEMPLATES = [
+    "threat_summary",
+    "ioc_analysis",
+    "malware_analysis",
+    "attack_mapping",
+    "executive_brief",
+    "incident_report",
+    "detection_rule",
+]
 
 
 class SummaryService:
@@ -15,25 +25,17 @@ class SummaryService:
     def __init__(self, summarizer: Summarizer):
         self.summarizer = summarizer
 
-    def summarize_chunks(self, chunks: List[Dict[str, Any]], max_chunks: int = 20) -> str:
-        return self.summarizer.summarize(chunks, max_chunks)
-
-    def summarize_with_template(
+    def summarize(
         self,
-        chunks: List[Dict[str, Any]],
-        template: str,
+        chunks: list[dict[str, Any]],
+        template: str = "executive_brief",
         max_chunks: int = 20,
-    ) -> str:
-        return self.summarizer.summarize_with_template(chunks, template, max_chunks)
+    ) -> tuple[str, int]:
+        """Returns (summary, number of chunks it covers)."""
+        if template not in TEMPLATES:
+            raise ValueError(f"Unknown template: {template}")
+        return self.summarizer.summarize(chunks, template, max_chunks)
 
     @property
-    def available_templates(self) -> List[str]:
-        return [
-            "threat_summary",
-            "ioc_analysis",
-            "malware_analysis",
-            "attack_mapping",
-            "executive_brief",
-            "incident_report",
-            "detection_rule",
-        ]
+    def available_templates(self) -> list[str]:
+        return list(TEMPLATES)

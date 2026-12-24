@@ -5,54 +5,59 @@ Re-ranks retrieved results using a cross-encoder model for better precision.
 
 from __future__ import annotations
 
-from typing import List, Optional
+import logging
+import threading
+from dataclasses import replace
+
+import numpy as np
 
 from backend.vectorstore.base import SearchResult
 
+logger = logging.getLogger(__name__)
+
 
 class CrossEncoderReranker:
-    """Re-ranks search results using a cross-encoder model."""
+    """Re-ranks search results using a cross-encoder model (loaded on first use)."""
 
-    def __init__(self, model_name: str = "BAAI/bge-reranker-v2-m3"):
+    def __init__(self, model_name: str = "cross-encoder/ms-marco-MiniLM-L6-v2"):
         self._model_name = model_name
         self._model = None
-        self._init_model()
+        self._tried = False
+        self._lock = threading.Lock()
 
-    def _init_model(self) -> None:
-        try:
-            from sentence_transformers import CrossEncoder
-            self._model = CrossEncoder(self._model_name)
-        except ImportError:
-            print("[Reranker] sentence-transformers CrossEncoder not available")
-        except Exception as e:
-            print(f"[Reranker] Failed to load {self._model_name}: {e}")
+    def load(self) -> bool:
+        """Load the model once; returns False (and stays off) if that fails."""
+        with self._lock:
+            if not self._tried:
+                self._tried = True
+                try:
+                    from sentence_transformers import CrossEncoder
+
+                    self._model = CrossEncoder(self._model_name, max_length=512)
+                except Exception as e:
+                    logger.error("Reranker %s could not be loaded: %s", self._model_name, e)
+        return self._model is not None
 
     def rerank(
         self,
         query: str,
-        results: List[SearchResult],
+        results: list[SearchResult],
         top_k: int = 5,
-    ) -> List[SearchResult]:
+    ) -> list[SearchResult]:
         """
-        Re-rank search results using cross-encoder.
-        Falls back to original ranking if model unavailable.
+        Re-rank search results using the cross-encoder; scores become 0–1 relevance.
+        Falls back to the original ranking if the model is unavailable.
         """
-        if not self._model or not results:
+        if not results or not self.load():
             return results[:top_k]
-
         try:
             pairs = [(query, r.text) for r in results]
-            scores = self._model.predict(pairs)
-
-            for result, score in zip(results, scores):
-                result.score = float(score)
-
-            reranked = sorted(results, key=lambda r: r.score, reverse=True)
-            return reranked[:top_k]
+            scores = np.asarray(self._model.predict(pairs, show_progress_bar=False), float)
         except Exception as e:
-            print(f"[Reranker] Error: {e}")
+            logger.error("Reranking failed: %s", e)
             return results[:top_k]
 
-    @property
-    def is_available(self) -> bool:
-        return self._model is not None
+        if scores.min() < 0 or scores.max() > 1:  # raw logits
+            scores = 1 / (1 + np.exp(-scores))
+        scored = [replace(r, score=float(s)) for r, s in zip(results, scores, strict=True)]
+        return sorted(scored, key=lambda r: r.score, reverse=True)[:top_k]

@@ -4,9 +4,9 @@ Pydantic request/response schemas for the CyberMind API.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 # ── Health ────────────────────────────────────────────────────────────────────
@@ -16,6 +16,7 @@ class HealthResponse(BaseModel):
     llm_provider: str
     llm_model: str
     documents_indexed: int
+    chunks_indexed: int
     vector_store_ready: bool
 
 
@@ -25,44 +26,49 @@ class DocumentResponse(BaseModel):
     chunks_created: int
     total_chunks: int
     was_duplicate: bool
-    stats: Dict[str, Any] = {}
+    stats: dict[str, Any] = {}
 
 
 # ── Chat ──────────────────────────────────────────────────────────────────────
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class ChatRequest(BaseModel):
-    query: str
-    history: List[Dict[str, str]] = []
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+    history: list[ChatTurn] = []
     top_k: int = Field(default=5, ge=1, le=20)
 
 
 class ChatResponse(BaseModel):
     answer: str
     confidence: float
-    sources: List[Dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
     expanded_query: str = ""
-    metadata: Dict[str, Any] = {}
+    metadata: dict[str, Any] = {}
 
 
 # ── IOC ───────────────────────────────────────────────────────────────────────
 class IOCRequest(BaseModel):
-    text: Optional[str] = None
+    text: str | None = None
     from_all_documents: bool = False
 
 
 class IOCResponse(BaseModel):
-    iocs: Dict[str, List[str]]
+    iocs: dict[str, list[str]]
     total_count: int
     categories: int
-    threat_graph: Dict[str, Any] = {}
+    threat_graph: dict[str, Any] = {}
 
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 class SummaryRequest(BaseModel):
     max_chunks: int = Field(default=20, ge=1, le=100)
-    template: Optional[str] = None
+    template: str | None = None
 
 
 class SummaryResponse(BaseModel):
     summary: str
     chunks_analyzed: int
-    template_used: Optional[str] = None
+    template_used: str | None = None

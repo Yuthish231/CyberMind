@@ -4,10 +4,10 @@ Chat Service — Orchestrates the RAG chat pipeline.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Generator, List, Optional
+from collections.abc import Generator
+from typing import Any
 
 from backend.rag.pipeline import RAGPipeline, RAGResult
-from backend.vectorstore.base import MetadataFilter
 
 
 class ChatService:
@@ -20,24 +20,20 @@ class ChatService:
     def chat(
         self,
         query: str,
-        history: Optional[List[Dict[str, str]]] = None,
-        top_k: int = 5,
-        metadata_filter: Optional[MetadataFilter] = None,
+        history: list[dict[str, Any]] | None = None,
+        **options: Any,
     ) -> RAGResult:
-        """Synchronous chat — returns full RAGResult."""
-        history = self._trim_history(history or [])
-        return self.rag.query(query, history, top_k, metadata_filter)
+        """Synchronous chat — returns full RAGResult. Options as in RAGPipeline.query."""
+        return self.rag.query(query, self._trim_history(history), **options)
 
     def chat_stream(
         self,
         query: str,
-        history: Optional[List[Dict[str, str]]] = None,
-        top_k: int = 5,
-        metadata_filter: Optional[MetadataFilter] = None,
-    ) -> Generator:
-        """Streaming chat — yields tokens, then RAGResult."""
-        history = self._trim_history(history or [])
-        return self.rag.stream(query, history, top_k, metadata_filter)
+        history: list[dict[str, Any]] | None = None,
+        **options: Any,
+    ) -> Generator[str | RAGResult, None, None]:
+        """Streaming chat — yields tokens, then RAGResult. Options as in RAGPipeline.stream."""
+        return self.rag.stream(query, self._trim_history(history), **options)
 
-    def _trim_history(self, history: List[Dict[str, str]]) -> List[Dict[str, str]]:
-        return history[-self.history_limit:]
+    def _trim_history(self, history: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+        return (history or [])[-self.history_limit :] if self.history_limit > 0 else []

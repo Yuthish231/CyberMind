@@ -5,10 +5,12 @@ Expands abbreviations and generates multiple search queries.
 
 from __future__ import annotations
 
+import logging
 import re
-from typing import List, Optional
 
 from backend.llm.base import LLMProtocol, Message
+
+logger = logging.getLogger(__name__)
 
 
 # ── Cybersecurity abbreviation expansions ─────────────────────────────────────
@@ -45,11 +47,13 @@ CYBER_EXPANSIONS = {
     "RBAC": "Role-Based Access Control",
     "OSINT": "Open Source Intelligence",
     "CTI": "Cyber Threat Intelligence",
-    "TTPs": "Tactics Techniques and Procedures",
-    "YARA": "Yet Another Ridiculous Acronym",
+    "YARA": "malware pattern matching rule",
     "STIX": "Structured Threat Information Expression",
     "TAXII": "Trusted Automated eXchange of Intelligence Information",
 }
+
+# Also ordinary words (or, for IPS, the plural of "IP"): only expand the exact form.
+_CASE_SENSITIVE = {"RAT", "IPS", "IDS", "SOC", "SOAR"}
 
 
 def expand_query(query: str) -> str:
@@ -59,19 +63,21 @@ def expand_query(query: str) -> str:
     """
     expanded = query
     for abbr, full in CYBER_EXPANSIONS.items():
-        pattern = re.compile(r"\b" + re.escape(abbr) + r"\b", re.IGNORECASE)
-        if pattern.search(expanded):
-            # Only expand if not already expanded
-            if full.lower() not in expanded.lower():
-                expanded = pattern.sub(f"{abbr} ({full})", expanded, count=1)
+        flags = 0 if abbr in _CASE_SENSITIVE else re.IGNORECASE
+        # The optional "s" covers plurals ("IOCs", "CVEs"); the dash guard leaves
+        # identifiers such as CVE-2021-40444 intact.
+        pattern = re.compile(rf"\b{re.escape(abbr)}s?\b(?!-\w)", flags)
+        # Only expand if not already expanded
+        if full.lower() not in expanded.lower():
+            expanded = pattern.sub(lambda m, full=full: f"{m.group()} ({full})", expanded, count=1)
     return expanded
 
 
 def generate_multi_queries(
     query: str,
-    llm: Optional[LLMProtocol] = None,
+    llm: LLMProtocol | None = None,
     num_queries: int = 3,
-) -> List[str]:
+) -> list[str]:
     """
     Generate multiple semantically related search queries from the original.
     Uses LLM if available, otherwise uses simple keyword expansion.
@@ -94,10 +100,10 @@ def generate_multi_queries(
             ]
             response = llm.generate(messages, temperature=0.7, max_tokens=200)
             if response.text:
-                lines = [l.strip() for l in response.text.strip().split("\n") if l.strip()]
+                lines = [ln.strip() for ln in response.text.splitlines() if ln.strip()]
                 queries.extend(lines[:num_queries])
         except Exception as e:
-            print(f"[MultiQuery] LLM generation failed: {e}")
+            logger.warning("Multi-query generation failed: %s", e)
 
     # Always add expanded version
     expanded = expand_query(query)

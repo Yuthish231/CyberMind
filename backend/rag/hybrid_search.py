@@ -4,128 +4,194 @@ Hybrid Search — BM25 + Dense Retrieval + Reciprocal Rank Fusion
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any
 
 import numpy as np
+from rank_bm25 import BM25Okapi
 
 from backend.vectorstore.base import MetadataFilter, SearchResult
+
+# Keeps identifiers whole (cve-2021-40444, t1566.001, 10.0.0.1) while dropping the
+# punctuation around words, so "APT28?" and "CVE-2021-40444." still match.
+_TOKEN = re.compile(r"\w+(?:[-.]\w+)*")
+
+
+STOP_WORDS = frozenset(
+    [
+        "the",
+        "a",
+        "an",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "what",
+        "which",
+        "who",
+        "whom",
+        "where",
+        "when",
+        "how",
+        "why",
+        "if",
+        "and",
+        "or",
+        "not",
+        "in",
+        "of",
+        "to",
+        "for",
+        "with",
+        "on",
+        "at",
+        "by",
+        "from",
+        "do",
+        "does",
+        "did",
+        "this",
+        "that",
+        "these",
+        "those",
+        "it",
+        "its",
+        "as",
+        "about",
+        "any",
+        "all",
+        "me",
+    ]
+)
+
+
+def tokenize(text: str) -> list[str]:
+    tokens: list[str] = []
+    for token in _TOKEN.findall(text.lower()):
+        tokens.append(token)
+        parts = re.split(r"[-.]", token)
+        if len(parts) > 1:  # "spear-phishing" should also match "phishing"
+            tokens.extend(p for p in parts if p.isalpha())
+    return tokens
+
+
+class _BM25(BM25Okapi):
+    """BM25 with an always-positive IDF.
+
+    BM25Okapi scores a term zero or negative once half the chunks contain it, which
+    makes it return nothing for small collections (one report, a few chunks).
+    """
+
+    def _calc_idf(self, nd: dict[str, int]) -> None:
+        for word, freq in nd.items():
+            self.idf[word] = math.log(1 + (self.corpus_size - freq + 0.5) / (freq + 0.5))
 
 
 class BM25Index:
     """Lightweight BM25 index for sparse retrieval."""
 
-    def __init__(self):
-        self._corpus: List[str] = []
-        self._metadatas: List[Dict[str, Any]] = []
-        self._bm25 = None
+    def __init__(self) -> None:
+        self._metadatas: list[dict[str, Any]] = []
+        self._bm25: _BM25 | None = None
 
-    def add(self, texts: List[str], metadatas: List[Dict[str, Any]]) -> None:
-        self._corpus.extend(texts)
-        self._metadatas.extend(metadatas)
-        self._rebuild()
+    def build(self, metadatas: list[dict[str, Any]]) -> None:
+        """(Re)build the index from chunk metadata dicts, each with a ``text``."""
+        self._metadatas = list(metadatas)
+        tokenized = [tokenize(m.get("text", "")) for m in self._metadatas]
+        self._bm25 = _BM25(tokenized) if any(tokenized) else None
 
-    def _rebuild(self) -> None:
-        try:
-            from rank_bm25 import BM25Okapi
-            tokenized = [doc.lower().split() for doc in self._corpus]
-            self._bm25 = BM25Okapi(tokenized)
-        except ImportError:
-            self._bm25 = None
-
-    def search(self, query: str, top_k: int = 10) -> List[SearchResult]:
-        if self._bm25 is None or not self._corpus:
+    def search(
+        self,
+        query: str,
+        top_k: int = 10,
+        metadata_filter: MetadataFilter | None = None,
+    ) -> list[SearchResult]:
+        if self._bm25 is None:
             return []
-        tokenized_query = query.lower().split()
-        scores = self._bm25.get_scores(tokenized_query)
-        top_indices = np.argsort(scores)[::-1][:top_k]
-
-        results = []
-        for idx in top_indices:
-            if scores[idx] <= 0:
-                continue
+        scores = self._bm25.get_scores(tokenize(query))
+        results: list[SearchResult] = []
+        for idx in np.argsort(-scores, kind="stable"):
+            if scores[idx] <= 0 or len(results) >= top_k:
+                break
             meta = self._metadatas[idx]
-            results.append(SearchResult(
-                text=meta.get("text", self._corpus[idx]),
-                source=meta.get("source", "unknown"),
-                chunk_id=meta.get("chunk_id", 0),
-                score=float(scores[idx]),
-                metadata=meta,
-            ))
+            if metadata_filter and not metadata_filter.matches(meta):
+                continue
+            results.append(
+                SearchResult(
+                    text=meta["text"],
+                    source=meta.get("source", "unknown"),
+                    chunk_id=meta.get("chunk_id", 0),
+                    score=float(scores[idx]),
+                    metadata=meta,
+                )
+            )
         return results
-
-    def clear(self) -> None:
-        self._corpus = []
-        self._metadatas = []
-        self._bm25 = None
 
     @property
     def count(self) -> int:
-        return len(self._corpus)
+        return len(self._metadatas)
 
 
 def reciprocal_rank_fusion(
-    result_lists: List[List[SearchResult]],
+    result_lists: Sequence[list[SearchResult]],
     k: int = 60,
     top_k: int = 10,
-) -> List[SearchResult]:
+    weights: Sequence[float] | None = None,
+) -> list[SearchResult]:
     """
-    Merge multiple ranked lists using Reciprocal Rank Fusion.
-    RRF(d) = Σ 1/(k + rank(d)) across all lists.
-    """
-    scores: Dict[str, float] = {}
-    result_map: Dict[str, SearchResult] = {}
+    Merge multiple ranked lists using (weighted) Reciprocal Rank Fusion.
+    RRF(d) = Σ w / (k + rank(d)) across all lists.
 
-    for results in result_lists:
+    Returns copies carrying the fused score; the input results are left untouched.
+    """
+    weights = weights or [1.0] * len(result_lists)
+    scores: dict[tuple[str, int], float] = {}
+    first_seen: dict[tuple[str, int], SearchResult] = {}
+
+    for results, weight in zip(result_lists, weights, strict=True):
         for rank, result in enumerate(results):
-            key = f"{result.source}_{result.chunk_id}"
-            scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank + 1)
-            if key not in result_map:
-                result_map[key] = result
+            key = (result.source, result.chunk_id)
+            scores[key] = scores.get(key, 0.0) + weight / (k + rank + 1)
+            first_seen.setdefault(key, result)
 
-    # Sort by fused score
-    sorted_keys = sorted(scores, key=lambda x: scores[x], reverse=True)
-
-    fused_results = []
-    for key in sorted_keys[:top_k]:
-        result = result_map[key]
-        result.score = scores[key]
-        fused_results.append(result)
-    return fused_results
+    ranked = sorted(scores, key=lambda key: scores[key], reverse=True)
+    return [replace(first_seen[key], score=scores[key]) for key in ranked[:top_k]]
 
 
 class HybridSearcher:
     """Combines BM25 sparse + dense vector search via RRF."""
 
-    def __init__(
-        self,
-        bm25_weight: float = 0.3,
-        dense_weight: float = 0.7,
-    ):
+    def __init__(self, bm25_weight: float = 0.3, dense_weight: float = 0.7):
         self.bm25_index = BM25Index()
         self.bm25_weight = bm25_weight
         self.dense_weight = dense_weight
 
-    def add_documents(self, texts: List[str], metadatas: List[Dict[str, Any]]) -> None:
-        self.bm25_index.add(texts, metadatas)
-
     def search(
         self,
         query: str,
-        dense_results: List[SearchResult],
+        dense_results: list[SearchResult],
         top_k: int = 10,
-    ) -> List[SearchResult]:
+        metadata_filter: MetadataFilter | None = None,
+    ) -> list[SearchResult]:
         """
-        Perform hybrid search: combine dense_results with BM25 results via RRF.
+        Fuse dense results with BM25 results. The fused *order* is returned, but each
+        result keeps its cosine similarity as score: RRF values (≤ 0.02) say nothing
+        about relevance, and the score is shown to the user and drives confidence.
         """
-        bm25_results = self.bm25_index.search(query, top_k=top_k * 2)
-
+        bm25_results = self.bm25_index.search(query, top_k * 2, metadata_filter)
         if not bm25_results:
             return dense_results[:top_k]
 
-        return reciprocal_rank_fusion(
+        fused = reciprocal_rank_fusion(
             [dense_results, bm25_results],
             top_k=top_k,
+            weights=[self.dense_weight, self.bm25_weight],
         )
-
-    def clear(self) -> None:
-        self.bm25_index.clear()
+        similarity = {(r.source, r.chunk_id): r.score for r in dense_results}
+        # A keyword-only hit ranked below every dense result, so it is at most as similar.
+        floor = min(similarity.values(), default=0.0)
+        return [replace(r, score=similarity.get((r.source, r.chunk_id), floor)) for r in fused]

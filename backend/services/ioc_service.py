@@ -4,52 +4,51 @@ IOC Service — Orchestrates IOC extraction.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from dataclasses import dataclass, field
+from typing import Any
 
 from backend.extraction.ioc_extractor import IOCExtractor
 from backend.extraction.threat_graph import ThreatGraph
-from backend.knowledge_graph.graph import KnowledgeGraph
+
+
+@dataclass
+class IOCAnalysis:
+    """Extracted indicators plus the relationships between them."""
+
+    iocs: dict[str, list[str]] = field(default_factory=dict)
+    threat_graph: dict[str, Any] = field(default_factory=dict)
 
 
 class IOCService:
-    """High-level IOC extraction orchestration."""
+    """High-level IOC extraction orchestration. Holds no state between calls."""
 
-    def __init__(
-        self,
-        extractor: IOCExtractor,
-        knowledge_graph: KnowledgeGraph | None = None,
-    ):
+    def __init__(self, extractor: IOCExtractor):
         self.extractor = extractor
-        self.knowledge_graph = knowledge_graph
-        self.threat_graph = ThreatGraph()
 
-    def extract_from_text(self, text: str) -> Dict[str, List[str]]:
-        iocs = self.extractor.extract(text)
-        if iocs:
-            self.threat_graph.build_from_iocs(iocs)
-            if self.knowledge_graph:
-                self.knowledge_graph.add_from_iocs(iocs)
-        return iocs
+    def analyze_text(self, text: str) -> IOCAnalysis:
+        return self._analyze([[{"text": text}]])
 
-    def extract_from_chunks(self, chunks: List[Dict[str, Any]]) -> Dict[str, List[str]]:
-        iocs = self.extractor.extract_from_chunks(chunks)
-        if iocs:
-            self.threat_graph.build_from_iocs(iocs)
-            if self.knowledge_graph:
-                self.knowledge_graph.add_from_iocs(iocs)
-        return iocs
+    def analyze_chunks(self, chunks: list[dict[str, Any]]) -> IOCAnalysis:
+        by_source: dict[str, list[dict[str, Any]]] = {}
+        for chunk in chunks:
+            by_source.setdefault(chunk.get("source", "unknown"), []).append(chunk)
+        return self._analyze(list(by_source.values()))
 
-    def get_threat_graph(self) -> Dict[str, Any]:
-        return self.threat_graph.to_dict()
-
-    @staticmethod
-    def get_ioc_count(iocs: Dict[str, List[str]]) -> int:
-        return sum(len(v) for v in iocs.values())
+    def _analyze(self, documents: list[list[dict[str, Any]]]) -> IOCAnalysis:
+        """Relationships are drawn within a document, never across unrelated reports."""
+        graph = ThreatGraph()
+        combined: dict[str, set[str]] = {}
+        for chunks in documents:
+            iocs = self.extractor.extract_from_chunks(chunks)
+            graph.build_from_iocs(iocs)
+            for ioc_type, values in iocs.items():
+                combined.setdefault(ioc_type, set()).update(values)
+        return IOCAnalysis({k: sorted(v) for k, v in combined.items()}, graph.to_dict())
 
     @staticmethod
-    def to_flat_list(iocs: Dict[str, List[str]]) -> List[Dict[str, str]]:
-        rows = []
-        for ioc_type, values in iocs.items():
-            for val in values:
-                rows.append({"type": ioc_type, "value": val})
-        return rows
+    def get_ioc_count(iocs: dict[str, list[str]]) -> int:
+        return IOCExtractor.get_ioc_count(iocs)
+
+    @staticmethod
+    def to_flat_list(iocs: dict[str, list[str]]) -> list[dict[str, str]]:
+        return IOCExtractor.to_flat_list(iocs)

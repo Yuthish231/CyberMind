@@ -72,7 +72,7 @@ clean-data:
 
 # ── Evaluation ────────────────────────────────────────────────────
 eval:
-	python -c "from backend.evaluation.evaluator import RAGEvaluator; print('Evaluator ready')"
+	python evaluate.py
 
 # ── Help ──────────────────────────────────────────────────────────
 help:

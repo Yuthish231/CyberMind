@@ -5,14 +5,12 @@ All application config in one place, overridable via .env or environment variabl
 
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings
-
 
 # ── Project paths ─────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parents[2]  # cybermind/
@@ -38,8 +36,6 @@ class Settings(BaseSettings):
         "nomic-ai/nomic-embed-text-v1.5, intfloat/e5-small-v2, "
         "hkunlp/instructor-xl",
     )
-    embedding_dimension: int = 384
-    embedding_cache_enabled: bool = True
 
     # ── Vector Store ──────────────────────────────────────────────────────────
     vectorstore_backend: Literal["faiss", "chroma"] = "faiss"
@@ -49,7 +45,9 @@ class Settings(BaseSettings):
 
     # ── Re-ranker ─────────────────────────────────────────────────────────────
     reranker_enabled: bool = True
-    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    # BAAI/bge-reranker-v2-m3 is stronger on hard queries, but a 2.3 GB download and
+    # 10-20 s per question without a GPU (this one: 90 MB, about 1 s).
+    reranker_model: str = "cross-encoder/ms-marco-MiniLM-L6-v2"
     reranker_top_k: int = 5
 
     # ── Chunking ──────────────────────────────────────────────────────────────
@@ -72,7 +70,7 @@ class Settings(BaseSettings):
 
     # ── OpenRouter ────────────────────────────────────────────────────────────
     openrouter_api_key: str = ""
-    openrouter_model: str = "minimax/minimax-m2.5"
+    openrouter_model: str = "openrouter/free"
 
     # ── OpenAI ────────────────────────────────────────────────────────────────
     openai_api_key: str = ""
@@ -80,11 +78,11 @@ class Settings(BaseSettings):
 
     # ── Anthropic ─────────────────────────────────────────────────────────────
     anthropic_api_key: str = ""
-    anthropic_model: str = "claude-sonnet-4-20250514"
+    anthropic_model: str = "claude-sonnet-5-6"
 
     # ── Gemini ────────────────────────────────────────────────────────────────
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-1.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     # ── RAG Pipeline ──────────────────────────────────────────────────────────
     hybrid_search_enabled: bool = True
@@ -96,13 +94,10 @@ class Settings(BaseSettings):
 
     # ── Chat ──────────────────────────────────────────────────────────────────
     chat_history_limit: int = 20
-    citation_required: bool = True
-    confidence_threshold: float = 0.3
 
     # ── Security ──────────────────────────────────────────────────────────────
     max_upload_size_mb: int = 50
     allowed_extensions: list[str] = [".pdf", ".txt", ".md"]
-    rate_limit_rpm: int = 60
 
     # ── API ────────────────────────────────────────────────────────────────────
     api_host: str = "0.0.0.0"

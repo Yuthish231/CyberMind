@@ -14,25 +14,27 @@
 ## ✨ Key Features
 
 - **🤖 Multi-Provider LLM Architecture**:
-  - **Google Gemini**: Supports `gemini-1.5-flash` (1,500 free requests/day) and `gemini-2.5-pro` via official `google-genai` SDK.
-  - **OpenRouter**: Free access to `meta-llama/llama-3.3-70b-instruct:free` and `deepseek/deepseek-r1:free`.
+  - **Google Gemini**: Recommended cloud option. Defaults to `gemini-3.5-flash-lite` (has a free tier) via the official `google-genai` SDK.
+  - **OpenRouter**: Free models through `openrouter/free` (a free API key is required).
   - **Ollama**: 100% offline, local inference via `mistral`, `llama3`, or `neural-chat`.
+  - **OpenAI / Anthropic**: Optional; install `openai` or `anthropic` and set the key.
   - **Hugging Face**: Offline fallback using `google/flan-t5-base`.
+  - **No LLM at all**: Answers and summaries are extracted from the documents, with the reason shown.
 - **⚡ Advanced Hybrid RAG Pipeline**:
   - **Dense Vector Search**: FAISS `IndexFlatIP` with `sentence-transformers/all-MiniLM-L6-v2`.
   - **Sparse Keyword Search**: BM25 ranking for exact threat identifier matching.
-  - **Cross-Encoder Reranking**: Re-scores candidate chunks using `BAAI/bge-reranker-v2-m3`.
+  - **Cross-Encoder Reranking**: Re-scores candidate chunks using `cross-encoder/ms-marco-MiniLM-L6-v2` (`BAAI/bge-reranker-v2-m3` optional, GPU recommended).
   - **Query Expansion**: Expands cyber queries for higher recall across report collections.
 - **🔍 Automated IOC & Entity Extraction**:
-  - RegEx pattern engine + spaCy NER for IPv4/IPv6 addresses, domain names, URLs, MD5/SHA256 hashes, and CVE identifiers (`CVE-XXXX-YYYY`).
+  - RegEx pattern engine + spaCy NER for IPv4/IPv6 addresses, domain names, URLs, MD5/SHA1/SHA256 hashes, CVSS scores and CVE identifiers, including defanged forms (`hxxp://`, `evil[.]com`).
   - Automated threat actor (APT28, APT44, Lazarus, etc.) and malware family tagging.
 - **🕸️ Knowledge Graph & ATT&CK Mapping**:
   - Maps identified TTPs to the **MITRE ATT&CK Matrix**.
-  - Constructs graph relationships between Threat Actors → Exploited CVEs → Payload Hashes → Target Sectors.
+  - Links Threat Actors → Malware, CVEs and Techniques, and Malware → IPs and Domains, within each report.
 - **📋 Executive Summarizer**:
   - One-click executive threat briefs with key risk assessments, victim demographics, and recommended mitigation actions.
-- **🎨 Glassmorphic Dark UI**:
-  - Custom Streamlit dark theme (`#090d16` canvas) with glowing status indicators, source citations, and tabbed analytics navigation.
+- **🎨 Neo-Brutalist UI**:
+  - Custom high-contrast Streamlit theme with live engine status, source citations, and tabbed analytics navigation.
 
 ---
 
@@ -43,9 +45,11 @@ cybermind/
 ├── app.py                      ← Main application launcher
 ├── requirements.txt            ← Python dependency manifest
 ├── evaluate.py                 ← QA benchmark evaluation script
+├── tests/                      ← Unit, regression, API, UI and monkey tests
 ├── .env.example                ← Environment configuration template
 │
 ├── backend/
+│   ├── bootstrap.py            ← Component wiring shared by the UI, API and evaluate.py
 │   ├── api/                    ← FastAPI service endpoints
 │   ├── config/                 ← Settings manager (Pydantic BaseSettings)
 │   ├── embeddings/             ← SentenceTransformers factory
@@ -59,8 +63,8 @@ cybermind/
 │   └── vectorstore/            ← FAISS & Chroma vector database wrappers
 │
 ├── frontend/
-│   ├── pages/                  ← Multi-tab Streamlit dashboard implementation
-│   ├── static/                 ← Dark glassmorphic CSS stylesheet (style.css)
+│   ├── views/                  ← Multi-tab Streamlit dashboard implementation
+│   ├── static/                 ← CSS stylesheet (style.css)
 │   └── streamlit_app.py        ← Frontend initialization entry point
 │
 ├── pdfs/                       ← Pre-packaged sample CTI threat reports (.pdf)
@@ -106,11 +110,13 @@ Open `.env` and set your preferred LLM provider:
 ```env
 # Example: Google Gemini Setup (Recommended)
 CYBERMIND_LLM_PROVIDER=gemini
-CYBERMIND_GEMINI_API_KEY=AIzaSy...your_gemini_api_key_here
-CYBERMIND_GEMINI_MODEL=gemini-1.5-flash
+CYBERMIND_GEMINI_API_KEY=your_gemini_api_key_here
+CYBERMIND_GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
-*(For free local inference, set `CYBERMIND_LLM_PROVIDER=ollama` and run `ollama run mistral`)*
+Get a key at <https://aistudio.google.com/apikey>. *(For free local inference, set `CYBERMIND_LLM_PROVIDER=ollama` and run `ollama pull mistral`)*
+
+> Providers retire models regularly. If the sidebar or an answer reports a `404` for the model, set a current one in `.env`.
 
 ### 3. Launch Application
 
@@ -118,29 +124,58 @@ CYBERMIND_GEMINI_MODEL=gemini-1.5-flash
 streamlit run app.py
 ```
 
-Navigate to `http://localhost:8501` in your browser.
+Navigate to `http://localhost:8501` in your browser. The first start downloads the embedding and re-ranking models (about 200 MB).
+
+### 4. REST API (optional)
+
+```bash
+uvicorn backend.api.main:app --port 8000
+```
+
+Interactive documentation is at `http://localhost:8000/docs`. The API has no authentication: keep it on a trusted network.
 
 ---
 
-## 📊 RAG & Evaluation Pipeline
+## 📊 Evaluation & Tests
 
-Run the built-in cybersecurity QA benchmark script to evaluate retrieval accuracy:
+Measure retrieval and answer quality on the bundled reports (uses a temporary index, so documents in the app are not touched):
 
 ```bash
-# Evaluate against uploaded PDF threat report
-python evaluate.py --report pdfs/CyberMind_Simulated_APT44_Threat_Report.pdf --top-k 5
-
-# General evaluation test
-python evaluate.py
+python evaluate.py                                                              # all bundled reports
+python evaluate.py --report pdfs/CyberMind_Simulated_APT44_Threat_Report.pdf    # one report
+python evaluate.py --report my_report.pdf --qa my_questions.json                # your own
 ```
 
-Target benchmark accuracy: **>85% semantic QA precision** on threat intelligence queries. Results are exported to `eval_results.json`.
+Target: **≥85%** of the expected facts present in the answers. Results are exported to `eval_results.json`.
+
+Run the test suite (no API key or LLM needed):
+
+```bash
+pytest
+```
+
+---
+
+## 📦 Dependencies & Cost
+
+| Package | Purpose | Cost |
+|---------|---------|------|
+| `streamlit` | Web UI | FREE |
+| `sentence-transformers` | Text embeddings | FREE |
+| `faiss-cpu` | Vector similarity search | FREE |
+| `google-genai` | Gemini client | FREE (free tier) |
+| `pdfplumber` / `PyMuPDF` | PDF text extraction | FREE |
+| `spacy` | Named Entity Recognition | FREE |
+| `requests` | HTTP client for Ollama | FREE |
+| `transformers` | HF models (fallback) | FREE |
+| `pandas` / `numpy` | Data handling | FREE |
+| **Ollama (external)** | Local LLM inference | **FREE** (mistral 7B) |
 
 ---
 
 ## 🛡️ Security & Privacy Notice
 
-- All local PDF processing and vector indexing occur on your host machine.
+- PDF processing and vector indexing occur on your host machine. With a cloud LLM (Gemini, OpenRouter, OpenAI, Anthropic), the passages retrieved for a question are sent to that provider; use Ollama to keep everything local.
 - Private credentials placed in `.env` are excluded from version control via `.gitignore`. Never commit API keys to public repositories.
 
 ---

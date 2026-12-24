@@ -6,7 +6,6 @@ Abstraction layer for pluggable embedding backends.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import List
 
 import numpy as np
 
@@ -15,7 +14,7 @@ class EmbeddingProtocol(ABC):
     """Interface every embedding backend must implement."""
 
     @abstractmethod
-    def embed_documents(self, texts: List[str]) -> np.ndarray:
+    def embed_documents(self, texts: list[str]) -> np.ndarray:
         """Embed a list of document texts. Returns shape (N, dim)."""
         ...
 

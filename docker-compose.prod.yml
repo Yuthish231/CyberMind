@@ -1,0 +1,134 @@
+version: "3.9"
+
+# ================================================================
+# CyberMind v2 — Production Docker Compose Stack
+# Orchestrates Traefik v3, CyberMind UI, FastAPI, PostgreSQL & Ollama
+# ================================================================
+
+networks:
+  cybermind_network:
+    name: cybermind_network
+    driver: bridge
+
+volumes:
+  postgres_data:
+    name: cybermind_postgres_data
+  faiss_data:
+    name: cybermind_faiss_data
+  ollama_data:
+    name: cybermind_ollama_data
+  traefik_acme:
+    name: cybermind_traefik_acme
+
+services:
+  # ── 1. Edge Router: Traefik v3 ──────────────────────────────────
+  traefik:
+    image: traefik:v3.0
+    container_name: cybermind_traefik
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./deploy/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - traefik_acme:/etc/traefik
+    networks:
+      - cybermind_network
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── 2. Database: PostgreSQL 16 ─────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: cybermind_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cybermind}
+      POSTGRES_USER: ${POSTGRES_USER:-cybermind_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_production_123!}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - cybermind_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cybermind_admin}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── 3. Frontend UI: Streamlit ───────────────────────────────────
+  cybermind-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: cybermind_ui
+    restart: unless-stopped
+    volumes:
+      - faiss_data:/app/data
+    environment:
+      - CYBERMIND_LLM_PROVIDER=${CYBERMIND_LLM_PROVIDER:-gemini}
+      - CYBERMIND_GEMINI_API_KEY=${CYBERMIND_GEMINI_API_KEY}
+      - CYBERMIND_GEMINI_MODEL=${CYBERMIND_GEMINI_MODEL:-gemini-3.5-flash-lite}
+      - CYBERMIND_OLLAMA_URL=http://ollama:11434
+    depends_on:
+      postgres:
+        condition: service_healthy
+      traefik:
+        condition: service_healthy
+    networks:
+      - cybermind_network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.cybermind-ui.rule=Host(`${DOMAIN_NAME:-cybermind-intel.com}`)"
+      - "traefik.http.routers.cybermind-ui.entrypoints=websecure"
+      - "traefik.http.routers.cybermind-ui.tls.certresolver=letsencrypt"
+      - "traefik.http.services.cybermind-ui.loadbalancer.server.port=8501"
+
+  # ── 4. Backend API: FastAPI ─────────────────────────────────────
+  cybermind-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: cybermind_api
+    restart: unless-stopped
+    command: uvicorn backend.api.main:app --host 0.0.0.0 --port 8000 --workers 2
+    volumes:
+      - faiss_data:/app/data
+    environment:
+      - CYBERMIND_LLM_PROVIDER=${CYBERMIND_LLM_PROVIDER:-gemini}
+      - CYBERMIND_GEMINI_API_KEY=${CYBERMIND_GEMINI_API_KEY}
+      - CYBERMIND_GEMINI_MODEL=${CYBERMIND_GEMINI_MODEL:-gemini-3.5-flash-lite}
+      - CYBERMIND_OLLAMA_URL=http://ollama:11434
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-cybermind_admin}:${POSTGRES_PASSWORD:-change_me_in_production_123!}@postgres:5432/${POSTGRES_DB:-cybermind}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - cybermind_network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.cybermind-api.rule=Host(`${DOMAIN_NAME:-cybermind-intel.com}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.cybermind-api.entrypoints=websecure"
+      - "traefik.http.routers.cybermind-api.tls.certresolver=letsencrypt"
+      - "traefik.http.services.cybermind-api.loadbalancer.server.port=8000"
+
+  # ── 5. LLM Engine: Ollama ───────────────────────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: cybermind_ollama
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - cybermind_network
+    healthcheck:
+      test: ["CMD", "ollama", "list"]  # the image has no curl
+      interval: 15s
+      timeout: 5s
+      retries: 3

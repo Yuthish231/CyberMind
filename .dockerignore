@@ -1,0 +1,39 @@
+# Ignore environment files containing secret keys
+.env
+.env.*
+!.env.example
+
+# Ignore Git files
+.git
+.gitignore
+.github
+
+# Ignore Python bytecode & virtual environments
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+.venv/
+env/
+ENV/
+
+# Ignore testing, evaluation & coverage
+tests/
+pytest.ini
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+eval_results.json
+
+# Ignore temporary data & scratch files
+data/
+scratch/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

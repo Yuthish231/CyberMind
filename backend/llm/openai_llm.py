@@ -4,9 +4,12 @@ OpenAI LLM Backend
 
 from __future__ import annotations
 
-from typing import Generator, List
+import logging
+from collections.abc import Generator
 
-from backend.llm.base import LLMProtocol, LLMResponse, Message
+from backend.llm.base import LLMProtocol, LLMResponse, Message, short_error
+
+logger = logging.getLogger(__name__)
 
 
 class OpenAILLM(LLMProtocol):
@@ -20,20 +23,27 @@ class OpenAILLM(LLMProtocol):
         self._init_client()
 
     def _init_client(self) -> None:
+        if not self._api_key:
+            self.last_error = "CYBERMIND_OPENAI_API_KEY is not set"
+            return
         try:
             from openai import OpenAI
+
             self._client = OpenAI(api_key=self._api_key, timeout=self._timeout)
         except ImportError:
-            print("[OpenAI] openai package not installed. pip install openai")
+            self.last_error = "openai is not installed (pip install openai)"
+            logger.error("OpenAI: %s", self.last_error)
 
     def generate(
         self,
-        messages: List[Message],
+        messages: list[Message],
         temperature: float = 0.2,
         max_tokens: int = 4096,
     ) -> LLMResponse:
+        empty = LLMResponse(text="", provider="openai", model=self._model)
         if not self._client:
-            return LLMResponse(text="", provider="openai", model=self._model)
+            return empty
+        self.last_error = ""
         try:
             resp = self._client.chat.completions.create(
                 model=self._model,
@@ -48,17 +58,19 @@ class OpenAILLM(LLMProtocol):
                 tokens_used=resp.usage.total_tokens if resp.usage else 0,
             )
         except Exception as e:
-            print(f"[OpenAI] error: {e}")
-            return LLMResponse(text="", provider="openai", model=self._model)
+            self.last_error = short_error(e)
+            logger.error("OpenAI error: %s", self.last_error)
+            return empty
 
     def stream(
         self,
-        messages: List[Message],
+        messages: list[Message],
         temperature: float = 0.2,
         max_tokens: int = 4096,
     ) -> Generator[str, None, None]:
         if not self._client:
             return
+        self.last_error = ""
         try:
             resp = self._client.chat.completions.create(
                 model=self._model,
@@ -71,7 +83,8 @@ class OpenAILLM(LLMProtocol):
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
         except Exception as e:
-            print(f"[OpenAI] stream error: {e}")
+            self.last_error = short_error(e)
+            logger.error("OpenAI stream error: %s", self.last_error)
 
     @property
     def provider_name(self) -> str:
@@ -82,4 +95,4 @@ class OpenAILLM(LLMProtocol):
         return self._model
 
     def is_available(self) -> bool:
-        return self._client is not None and bool(self._api_key)
+        return self._client is not None

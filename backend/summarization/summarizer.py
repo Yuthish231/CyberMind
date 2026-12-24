@@ -1,139 +1,103 @@
 """
-Summarizer — Refactored to use LLM abstraction layer.
+Summarizer — turns document chunks into threat briefs using the LLM abstraction.
 """
 
 from __future__ import annotations
 
 import re
+from itertools import chain, zip_longest
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from backend.llm.base import LLMProtocol, Message
 
+IMPORTANT_TERMS = [
+    "attack", "malware", "ransomware", "phishing", "threat", "actor",
+    "vulnerability", "exploit", "CVE", "IOC", "indicator", "campaign",
+    "backdoor", "botnet", "C2", "command", "control", "lateral",
+    "privilege", "escalation", "exfiltration", "persistence",
+]  # fmt: skip
+_TERM_RES = [re.compile(rf"\b{re.escape(t)}", re.IGNORECASE) for t in IMPORTANT_TERMS]
+
 
 class Summarizer:
-    """Summarize document chunks into executive threat briefs using the LLM abstraction."""
+    """Summarize document chunks using one of the prompt templates."""
 
-    def __init__(self, llm: LLMProtocol, prompts_dir: Optional[Path] = None):
+    def __init__(self, llm: LLMProtocol, prompts_dir: Path | str):
         self.llm = llm
-        self._prompts_dir = prompts_dir
+        path = Path(prompts_dir)
+        if not path.is_absolute():
+            from backend.config.settings import PROJECT_ROOT
 
-    def summarize(self, chunks: List[Dict[str, Any]], max_chunks: int = 20) -> str:
+            path = (PROJECT_ROOT / path).resolve()
+        self._prompts_dir = path
+
+    def summarize(
+        self,
+        chunks: list[dict[str, Any]],
+        template: str = "executive_brief",
+        max_chunks: int = 20,
+    ) -> tuple[str, int]:
+        """Returns (summary, number of chunks it covers)."""
         if not chunks:
-            return "No chunks available to summarize. Please upload documents first."
+            return "No chunks available to summarize. Please upload documents first.", 0
 
-        selected = chunks[:max_chunks]
-        combined = "\n\n".join(
+        selected = self._select(chunks, max_chunks)
+        prompt = (self._prompts_dir / f"{template}.txt").read_text(encoding="utf-8")
+        excerpts = "\n\n".join(
             f"[{c.get('source', 'doc')} | chunk {c.get('chunk_id', i)}]\n{c['text']}"
             for i, c in enumerate(selected)
         )
+        response = self.llm.generate(
+            [
+                Message(role="system", content=prompt),
+                Message(role="user", content=f"Threat report excerpts:\n\n{excerpts}"),
+            ],
+            temperature=0.3,
+        )
+        text = response.text.strip() or self._extractive_summary(selected)
+        return text, len(selected)
 
-        prompt_text = self._load_prompt("executive_brief")
-        if not prompt_text:
-            prompt_text = self._default_prompt()
+    def _select(self, chunks: list[dict[str, Any]], max_chunks: int) -> list[dict[str, Any]]:
+        """Take chunks from every document in turn, within the chunk and size limits.
 
-        messages = [
-            Message(role="system", content=prompt_text),
-            Message(role="user", content=f"Summarize the following threat report excerpts:\n\n{combined[:12000]}"),
-        ]
+        Taking the first N would summarise only the first uploaded report.
+        """
+        by_source: dict[str, list[dict[str, Any]]] = {}
+        for chunk in chunks:
+            by_source.setdefault(chunk.get("source", "unknown"), []).append(chunk)
 
-        if self.llm.is_available():
-            response = self.llm.generate(messages, temperature=0.3)
-            if response.text.strip():
-                return response.text
+        selected: list[dict[str, Any]] = []
+        size = 0
+        for chunk in filter(None, chain.from_iterable(zip_longest(*by_source.values()))):
+            size += len(chunk["text"])
+            if selected and (len(selected) >= max_chunks or size > self.llm.max_input_chars):
+                break
+            selected.append(chunk)
 
-        return self._extractive_summary(selected)
+        order = {source: i for i, source in enumerate(by_source)}
+        return sorted(
+            selected, key=lambda c: (order[c.get("source", "unknown")], c.get("chunk_id", 0))
+        )
 
-    def summarize_with_template(
-        self,
-        chunks: List[Dict[str, Any]],
-        template_name: str,
-        max_chunks: int = 20,
-    ) -> str:
-        """Summarize using a specific prompt template."""
-        prompt_text = self._load_prompt(template_name)
-        if not prompt_text:
-            return self.summarize(chunks, max_chunks)
-
-        selected = chunks[:max_chunks]
-        combined = "\n\n".join(c["text"] for c in selected)
-
-        messages = [
-            Message(role="system", content=prompt_text),
-            Message(role="user", content=combined[:12000]),
-        ]
-
-        if self.llm.is_available():
-            response = self.llm.generate(messages, temperature=0.3)
-            if response.text.strip():
-                return response.text
-
-        return self._extractive_summary(selected)
-
-    def _load_prompt(self, name: str) -> Optional[str]:
-        if not self._prompts_dir:
-            return None
-        path = self._prompts_dir / f"{name}.txt"
-        if path.exists():
-            return path.read_text(encoding="utf-8")
-        return None
-
-    @staticmethod
-    def _default_prompt() -> str:
-        return """You are a cybersecurity threat intelligence analyst.
-Summarize the following threat report excerpts into a structured executive brief.
-
-Structure your summary as:
-## Executive Summary
-(2-3 sentence overview)
-
-## Key Threat Actors
-(bullet list if found)
-
-## Attack Techniques & TTPs
-(bullet list with MITRE ATT&CK references if available)
-
-## Indicators of Compromise
-(IPs, domains, hashes, CVEs found)
-
-## Recommended Actions
-(3-5 actionable mitigations)
-
-Be concise, technical, and actionable."""
-
-    @staticmethod
-    def _extractive_summary(chunks: List[Dict[str, Any]]) -> str:
-        if not chunks:
-            return "No chunks available."
-
-        all_text = " ".join(c["text"] for c in chunks)
-        sentences = re.split(r"(?<=[.!?])\s+", all_text)
-
-        important_terms = [
-            "attack", "malware", "ransomware", "phishing", "threat", "actor",
-            "vulnerability", "exploit", "CVE", "IOC", "indicator", "campaign",
-            "backdoor", "botnet", "C2", "command", "control", "lateral",
-            "privilege", "escalation", "exfiltration", "persistence",
-        ]
-
-        scored = []
-        for sent in sentences:
-            if len(sent.split()) < 5:
-                continue
-            score = sum(1 for t in important_terms if t.lower() in sent.lower())
-            scored.append((score, sent.strip()))
-
-        scored.sort(reverse=True)
-        top = [s for _, s in scored[:8]]
+    def _extractive_summary(self, chunks: list[dict[str, Any]]) -> str:
+        scored: dict[str, int] = {}  # keyed by sentence: chunks overlap
+        for chunk in chunks:
+            for sentence in re.split(r"(?<=[.!?])\s+", chunk["text"]):
+                sentence = " ".join(sentence.split())
+                if len(sentence.split()) >= 5:
+                    scored[sentence] = sum(1 for t in _TERM_RES if t.search(sentence))
+        top = sorted(scored, key=lambda s: -scored[s])[:8]
         sources = sorted({c.get("source", "unknown") for c in chunks})
+        reason = self.llm.last_error or "it returned an empty answer"
 
-        lines = [
-            f"## Executive Summary (Extracted from {len(chunks)} chunks)\n",
-            f"*Source Documents: {', '.join(sources)}*\n",
-            "---",
-            "### Key Extracted Sentences\n",
-        ]
-        lines.extend(f"- {s}" for s in top)
-        lines.append("\n---")
-        lines.append("*Tip: Configure an LLM for AI-powered summaries.*")
-        return "\n".join(lines)
+        return "\n".join(
+            [
+                f"## Key Sentences (extracted from {len(chunks)} chunks)\n",
+                f"*Source documents: {', '.join(sources)}*\n",
+                *(f"- {s}" for s in top),
+                "\n---",
+                f"⚠️ *No AI summary from {self.llm.provider_name} "
+                f"({self.llm.model_name}): {reason}*",
+            ]
+        )

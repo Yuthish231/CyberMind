@@ -1,169 +1,173 @@
 """
 ChromaDB Vector Store Implementation
-Native metadata filtering, no FAISS dependency needed.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from backend.vectorstore.base import MetadataFilter, SearchResult, VectorStoreProtocol
 
+# Chroma metadata values must be scalars, so these are stored as joined strings.
+LIST_FIELDS = (
+    "malware_families",
+    "threat_actors",
+    "cves",
+    "attack_tactics",
+    "attack_techniques",
+)
+
 
 class ChromaVectorStore(VectorStoreProtocol):
-    """ChromaDB-backed vector store with native metadata filtering."""
+    """ChromaDB-backed vector store."""
 
     def __init__(self, collection_name: str = "cybermind", persist_dir: str = "./data/chroma"):
+        path = Path(persist_dir)
+        if not path.is_absolute():
+            from backend.config.settings import PROJECT_ROOT
+
+            path = (PROJECT_ROOT / path).resolve()
         self._collection_name = collection_name
-        self._persist_dir = persist_dir
-        self._client = None
-        self._collection = None
+        self._persist_dir = str(path)
+        self._changes = 0
         self._init_client()
 
     def _init_client(self) -> None:
         try:
             import chromadb
             from chromadb.config import Settings as ChromaSettings
-
-            self._client = chromadb.PersistentClient(
-                path=self._persist_dir,
-                settings=ChromaSettings(anonymized_telemetry=False),
-            )
-            self._collection = self._client.get_or_create_collection(
-                name=self._collection_name,
-                metadata={"hnsw:space": "cosine"},
-            )
-        except ImportError:
+        except ImportError as exc:
             raise ImportError(
-                "chromadb is required for ChromaVectorStore. "
-                "Install with: pip install chromadb"
-            )
+                "chromadb is required for ChromaVectorStore. Install with: pip install chromadb"
+            ) from exc
+
+        self._client = chromadb.PersistentClient(
+            path=self._persist_dir,
+            settings=ChromaSettings(anonymized_telemetry=False),
+        )
+        self._collection = self._create_collection()
+
+    def _create_collection(self):
+        return self._client.get_or_create_collection(
+            name=self._collection_name,
+            metadata={"hnsw:space": "cosine"},
+        )
+
+    @staticmethod
+    def _encode(meta: dict[str, Any]) -> dict[str, Any]:
+        clean: dict[str, Any] = {}
+        for k, v in meta.items():
+            if k == "text" or v is None:
+                continue  # text is stored as the document; Chroma has no nulls
+            if isinstance(v, (list, tuple, set)):
+                clean[k] = ",".join(str(x) for x in v)
+            elif isinstance(v, (str, int, float, bool)):
+                clean[k] = v
+            else:
+                clean[k] = str(v)
+        return clean
+
+    @staticmethod
+    def _decode(meta: dict[str, Any] | None, text: str) -> dict[str, Any]:
+        out = dict(meta or {})
+        for name in LIST_FIELDS:
+            out[name] = [v for v in str(out.get(name) or "").split(",") if v]
+        out["text"] = text
+        return out
 
     def add(
         self,
-        texts: List[str],
+        texts: list[str],
         embeddings: np.ndarray,
-        metadatas: List[Dict[str, Any]],
+        metadatas: list[dict[str, Any]],
     ) -> int:
-        ids = [
-            f"{m.get('source', 'doc')}_{m.get('chunk_id', i)}"
-            for i, m in enumerate(metadatas)
-        ]
-        # ChromaDB requires metadata values to be str/int/float/bool
-        clean_metas = []
-        for meta in metadatas:
-            clean = {}
-            for k, v in meta.items():
-                if k == "text":
-                    continue  # stored as document
-                if isinstance(v, list):
-                    clean[k] = ",".join(str(x) for x in v)
-                elif isinstance(v, (str, int, float, bool)):
-                    clean[k] = v
-                else:
-                    clean[k] = str(v)
-            clean_metas.append(clean)
-
-        self._collection.add(
-            ids=ids,
+        self._collection.upsert(
+            ids=[
+                f"{m.get('source', 'doc')}_{m.get('chunk_id', i)}" for i, m in enumerate(metadatas)
+            ],
             documents=texts,
-            embeddings=embeddings.tolist(),
-            metadatas=clean_metas,
+            embeddings=np.asarray(embeddings, dtype=np.float32).tolist(),
+            metadatas=[self._encode(m) for m in metadatas],
         )
+        self._changes += 1
         return self._collection.count()
 
     def search(
         self,
         query_embedding: np.ndarray,
         top_k: int = 5,
-        metadata_filter: Optional[MetadataFilter] = None,
-    ) -> List[SearchResult]:
-        where = self._build_where(metadata_filter) if metadata_filter else None
-
-        kwargs: dict = {
-            "query_embeddings": query_embedding.tolist(),
-            "n_results": top_k,
-            "include": ["documents", "metadatas", "distances"],
-        }
-        if where:
-            kwargs["where"] = where
-
-        results = self._collection.query(**kwargs)
-
-        search_results = []
-        if results and results["documents"]:
-            for doc, meta, dist in zip(
-                results["documents"][0],
-                results["metadatas"][0],
-                results["distances"][0],
-            ):
-                score = 1.0 - dist  # cosine distance → similarity
-                search_results.append(SearchResult(
+        metadata_filter: MetadataFilter | None = None,
+    ) -> list[SearchResult]:
+        total = self.count
+        if total == 0:
+            return []
+        # Chroma cannot do the substring matching MetadataFilter needs, so rank
+        # everything and filter here.
+        found = self._collection.query(
+            query_embeddings=np.asarray(query_embedding, dtype=np.float32).tolist(),
+            n_results=total if metadata_filter else min(top_k, total),
+            include=["documents", "metadatas", "distances"],
+        )
+        results = []
+        for doc, raw, dist in zip(
+            found["documents"][0], found["metadatas"][0], found["distances"][0], strict=True
+        ):
+            meta = self._decode(raw, doc)
+            if metadata_filter and not metadata_filter.matches(meta):
+                continue
+            results.append(
+                SearchResult(
                     text=doc,
                     source=meta.get("source", "unknown"),
                     chunk_id=int(meta.get("chunk_id", 0)),
-                    score=score,
+                    score=1.0 - dist,  # cosine distance → similarity
                     metadata=meta,
-                ))
-        return search_results
+                )
+            )
+            if len(results) >= top_k:
+                break
+        return results
 
     def delete(self, source: str) -> int:
-        results = self._collection.get(where={"source": source})
-        if results and results["ids"]:
-            self._collection.delete(ids=results["ids"])
-            return len(results["ids"])
-        return 0
+        ids = self._collection.get(where={"source": source}, include=[])["ids"]
+        if ids:
+            self._collection.delete(ids=ids)
+            self._changes += 1
+        return len(ids)
 
     def clear(self) -> None:
-        if self._client:
-            self._client.delete_collection(self._collection_name)
-            self._collection = self._client.get_or_create_collection(
-                name=self._collection_name,
-                metadata={"hnsw:space": "cosine"},
-            )
+        self._client.delete_collection(self._collection_name)
+        self._collection = self._create_collection()
+        self._changes += 1
 
     @property
     def count(self) -> int:
-        return self._collection.count() if self._collection else 0
+        return self._collection.count()
 
     @property
     def is_ready(self) -> bool:
         return self.count > 0
 
-    def get_all_metadata(self) -> List[Dict[str, Any]]:
-        if not self._collection or self.count == 0:
-            return []
-        results = self._collection.get(include=["documents", "metadatas"])
-        metas = []
-        for doc, meta in zip(results["documents"], results["metadatas"]):
-            m = dict(meta)
-            m["text"] = doc
-            metas.append(m)
-        return metas
+    @property
+    def version(self) -> tuple[int, int]:
+        return self._changes, self.count
 
-    def get_sources(self) -> Dict[str, int]:
-        metas = self.get_all_metadata()
-        counts: Dict[str, int] = {}
-        for m in metas:
+    def get_all_metadata(self) -> list[dict[str, Any]]:
+        found = self._collection.get(include=["documents", "metadatas"])
+        return [
+            self._decode(meta, doc)
+            for doc, meta in zip(found["documents"], found["metadatas"], strict=True)
+        ]
+
+    def get_sources(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for m in self.get_all_metadata():
             src = m.get("source", "unknown")
             counts[src] = counts.get(src, 0) + 1
         return counts
 
-    @staticmethod
-    def _build_where(filt: MetadataFilter) -> Optional[dict]:
-        conditions = []
-        if filt.source:
-            conditions.append({"source": {"$eq": filt.source}})
-        if filt.cve:
-            conditions.append({"cves": {"$contains": filt.cve}})
-        if filt.threat_actor:
-            conditions.append({"threat_actors": {"$contains": filt.threat_actor}})
-        if filt.malware_family:
-            conditions.append({"malware_families": {"$contains": filt.malware_family}})
-        if not conditions:
-            return None
-        if len(conditions) == 1:
-            return conditions[0]
-        return {"$and": conditions}
+    def is_document_indexed(self, doc_hash: str) -> bool:
+        return bool(self._collection.get(where={"doc_hash": doc_hash}, limit=1, include=[])["ids"])

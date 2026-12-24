@@ -6,12 +6,10 @@ Automatically extracts threat-intelligence metadata from text chunks.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+from typing import Any
 
+from backend.extraction.patterns import PATTERNS, find_malware, find_threat_actors
 
-# Patterns for metadata extraction
-_CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
-_ATTACK_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 _TACTIC_KEYWORDS = {
     "reconnaissance": "TA0043",
     "resource development": "TA0042",
@@ -28,57 +26,24 @@ _TACTIC_KEYWORDS = {
     "exfiltration": "TA0010",
     "impact": "TA0040",
 }
-
-_THREAT_ACTORS = [
-    "APT1","APT28","APT29","APT32","APT33","APT34","APT38","APT40","APT41",
-    "Cozy Bear","Fancy Bear","Sandworm","Lazarus Group","Kimsuky","Equation Group",
-    "DarkSide","REvil","LockBit","BlackMatter","Conti","Cl0p","ALPHV","BlackCat",
-    "Scattered Spider","UNC2452","UNC4034","TA505","FIN7","FIN11",
-]
-
-_MALWARE_NAMES = [
-    "Emotet","TrickBot","Qakbot","Cobalt Strike","Mimikatz","BloodHound",
-    "PowerSploit","Metasploit","Ryuk","WannaCry","NotPetya","Petya","SUNBURST",
-    "TEARDROP","BEACON","PlugX","AsyncRAT","RedLine","Raccoon","Vidar",
-    "AgentTesla","FormBook","NanoCore","njRAT","Remcos","DarkComet",
-    "ZLoader","IcedID","BazarLoader","Brute Ratel","Sliver","Havoc",
-]
-
-_ACTOR_RE = re.compile(
-    r"\b(?:" + "|".join(re.escape(a) for a in _THREAT_ACTORS) + r")\b",
-    re.IGNORECASE,
-)
-_MALWARE_RE = re.compile(
-    r"\b(?:" + "|".join(re.escape(m) for m in _MALWARE_NAMES) + r")\b",
-    re.IGNORECASE,
+_TACTIC_RE = re.compile(
+    r"\b(?:" + "|".join(k.replace(" ", r"\s+") for k in _TACTIC_KEYWORDS) + r")\b", re.IGNORECASE
 )
 
 
-def extract_metadata(text: str, source: str = "") -> Dict[str, Any]:
+def extract_metadata(text: str, source: str = "") -> dict[str, Any]:
     """
     Extract threat-intelligence metadata from text.
     Returns dict with: cves, attack_techniques, attack_tactics,
     threat_actors, malware_families, report_source.
     """
-    cves = sorted(set(_CVE_RE.findall(text)))
-    techniques = sorted(set(_ATTACK_RE.findall(text)))
-    actors = sorted(set(_ACTOR_RE.findall(text)))
-    malware = sorted(set(_MALWARE_RE.findall(text)))
-
-    # Detect tactics from keywords
-    text_lower = text.lower()
-    tactics = sorted(set(
-        tactic_id
-        for keyword, tactic_id in _TACTIC_KEYWORDS.items()
-        if keyword in text_lower
-    ))
-
+    tactics = {" ".join(t.lower().split()) for t in _TACTIC_RE.findall(text)}
     return {
         "source": source,
-        "cves": cves,
-        "attack_techniques": techniques,
-        "attack_tactics": tactics,
-        "threat_actors": actors,
-        "malware_families": malware,
+        "cves": sorted({c.upper() for c in PATTERNS["CVE ID"].findall(text)}),
+        "attack_techniques": sorted(set(PATTERNS["MITRE ATT&CK"].findall(text))),
+        "attack_tactics": sorted(_TACTIC_KEYWORDS[t] for t in tactics),
+        "threat_actors": find_threat_actors(text),
+        "malware_families": find_malware(text),
         "report_source": source,
     }

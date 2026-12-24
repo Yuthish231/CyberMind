@@ -5,12 +5,15 @@ Supports multiple models: MiniLM, BGE, Nomic, E5, Instructor.
 
 from __future__ import annotations
 
-from typing import List, Optional
+import logging
+import re
+import zlib
 
 import numpy as np
 
 from backend.embeddings.base import EmbeddingProtocol
 
+logger = logging.getLogger(__name__)
 
 # Model name → expected dimension mapping
 MODEL_DIMENSIONS = {
@@ -30,22 +33,26 @@ class SentenceTransformerEmbedding(EmbeddingProtocol):
     def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
         self._model_name = model_name
         self._model = None
-        self._dim: Optional[int] = MODEL_DIMENSIONS.get(model_name)
+        self._dim: int = MODEL_DIMENSIONS.get(model_name, 384)
         self._load_model()
 
     def _load_model(self) -> None:
         try:
             from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(self._model_name)
-            self._dim = self._model.get_sentence_embedding_dimension()
+            model = SentenceTransformer(self._model_name)
+            self._dim = int(model.encode(["dimension probe"], show_progress_bar=False).shape[1])
+            self._model = model
         except Exception as exc:
-            print(f"[Embedding] Failed to load {self._model_name}: {exc}")
-            self._model = None
-            if self._dim is None:
-                self._dim = 384  # fallback
+            logger.error(
+                "Could not load embedding model %s (%s); using hashed keyword vectors instead",
+                self._model_name,
+                exc,
+            )
 
-    def embed_documents(self, texts: List[str]) -> np.ndarray:
+    def embed_documents(self, texts: list[str]) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, self.dimension), dtype=np.float32)
         if self._model is None:
             return self._fallback_embed(texts)
         return self._model.encode(
@@ -57,41 +64,26 @@ class SentenceTransformerEmbedding(EmbeddingProtocol):
 
     @property
     def dimension(self) -> int:
-        return self._dim or 384
+        return self._dim
 
     @property
     def model_name(self) -> str:
-        return self._model_name
+        """Identifies the vector space: vectors from different names never mix."""
+        return self._model_name if self._model is not None else "hashed-keywords"
 
-    # ── Fallback: TF-IDF ──────────────────────────────────────────────────────
-    def _fallback_embed(self, texts: List[str]) -> np.ndarray:
-        """Minimal TF-IDF bag-of-words when SentenceTransformer unavailable."""
-        import math
-        import re
-        from collections import Counter, defaultdict
+    # ── Fallback: hashed bag-of-words ─────────────────────────────────────────
+    def _fallback_embed(self, texts: list[str]) -> np.ndarray:
+        """Keyword vectors for when SentenceTransformer is unavailable.
 
-        def tokenise(t: str) -> list:
-            return re.sub(r"[^a-z0-9 ]", " ", t.lower()).split()
-
-        tokenised = [tokenise(t) for t in texts]
-        vocab = sorted({w for toks in tokenised for w in toks})
-        word2idx = {w: i for i, w in enumerate(vocab)}
-        n_docs = len(tokenised)
-
-        df: dict = defaultdict(int)
-        for toks in tokenised:
-            for w in set(toks):
-                df[w] += 1
-
-        vectors = []
-        for toks in tokenised:
-            tf = Counter(toks)
-            v = np.zeros(max(len(vocab), 1), dtype=np.float32)
-            for w, c in tf.items():
-                if w in word2idx:
-                    idf = math.log((n_docs + 1) / (df[w] + 1)) + 1
-                    v[word2idx[w]] = (1 + math.log(c)) * idf
-            norm = np.linalg.norm(v)
-            vectors.append(v / norm if norm > 0 else v)
-
-        return np.stack(vectors)
+        Hashing gives documents and queries the same fixed-size space, which a
+        per-call vocabulary cannot.
+        """
+        vectors = np.zeros((len(texts), self._dim), dtype=np.float32)
+        for row, text in zip(vectors, texts, strict=True):
+            for token in re.findall(r"[a-z0-9]+", text.lower()):
+                row[zlib.crc32(token.encode()) % self._dim] += 1.0
+            np.log1p(row, out=row)
+            norm = np.linalg.norm(row)
+            if norm > 0:
+                row /= norm
+        return vectors

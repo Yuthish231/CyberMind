@@ -1,0 +1,51 @@
+# ================================================================
+# Traefik v3 Static Configuration — Production Edge Router
+# ================================================================
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+# ── Health check endpoint (used by "traefik healthcheck") ─────────
+ping: {}
+
+# ── Entrypoints ───────────────────────────────────────────────────
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+
+  websecure:
+    address: ":443"
+    http:
+      tls:
+        certResolver: letsencrypt
+
+# ── Providers ─────────────────────────────────────────────────────
+providers:
+  docker:
+    endpoint: "unix:///var/run/docker.sock"
+    exposedByDefault: false # Security: default deny, explicit label opt-in
+    network: "cybermind_network"
+
+# ── Let's Encrypt Automated Certificate Resolver ─────────────────
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: "admin@cybermind-intel.com" # Updated during deployment
+      storage: "/etc/traefik/acme.json"
+      httpChallenge:
+        entryPoint: web
+
+# ── Log Level ─────────────────────────────────────────────────────
+log:
+  level: INFO
+  format: json
+
+accessLog:
+  format: json

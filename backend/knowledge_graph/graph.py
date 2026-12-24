@@ -4,7 +4,9 @@ Knowledge Graph — NetworkX-based Threat Intelligence Graph
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
+import networkx as nx
 
 
 class KnowledgeGraph:
@@ -13,30 +15,33 @@ class KnowledgeGraph:
     Nodes: Malware, ThreatActor, CVE, Tool, Infrastructure, Campaign, Technique.
     """
 
-    NODE_TYPES = {"malware", "threat_actor", "cve", "tool", "infrastructure", "campaign", "technique"}
+    NODE_TYPES = {
+        "malware",
+        "threat_actor",
+        "cve",
+        "tool",
+        "infrastructure",
+        "campaign",
+        "technique",
+    }
 
-    def __init__(self):
-        self._graph = None
-        self._init_graph()
+    def __init__(self) -> None:
+        self._graph = nx.DiGraph()
 
-    def _init_graph(self):
-        try:
-            import networkx as nx
-            self._graph = nx.DiGraph()
-        except ImportError:
-            print("[KnowledgeGraph] networkx not installed. pip install networkx")
+    def clear(self) -> None:
+        self._graph.clear()
 
-    def add_node(self, node_id: str, node_type: str, **attrs) -> None:
-        if self._graph is None:
-            return
-        self._graph.add_node(node_id, node_type=node_type, **attrs)
+    def add_node(self, node_id: str, node_type: str, source: str = "", **attrs) -> None:
+        """Add or update a node; ``sources`` collects every document that mentions it."""
+        sources = self._graph.nodes[node_id]["sources"] if node_id in self._graph else []
+        if source and source not in sources:
+            sources = [*sources, source]
+        self._graph.add_node(node_id, node_type=node_type, sources=sources, **attrs)
 
     def add_edge(self, source: str, target: str, relation: str, **attrs) -> None:
-        if self._graph is None:
-            return
         self._graph.add_edge(source, target, relation=relation, **attrs)
 
-    def add_from_iocs(self, iocs: Dict[str, List[str]], source_doc: str = "") -> None:
+    def add_from_iocs(self, iocs: dict[str, list[str]], source_doc: str = "") -> None:
         """Auto-populate graph from extracted IOCs."""
         for actor in iocs.get("Threat Actor", []):
             self.add_node(f"actor:{actor}", "threat_actor", label=actor, source=source_doc)
@@ -78,27 +83,29 @@ class KnowledgeGraph:
             for domain in domains:
                 self.add_edge(f"malware:{mal}", f"infra:{domain}", "contacts")
 
-    def get_neighbors(self, node_id: str) -> List[Dict[str, Any]]:
-        if self._graph is None or node_id not in self._graph:
+    def get_neighbors(self, node_id: str) -> list[dict[str, Any]]:
+        if node_id not in self._graph:
             return []
         neighbors = []
         for _, target, data in self._graph.out_edges(node_id, data=True):
-            neighbors.append({
-                "target": target,
-                "relation": data.get("relation", "related"),
-                **self._graph.nodes[target],
-            })
+            neighbors.append(
+                {
+                    "target": target,
+                    "relation": data.get("relation", "related"),
+                    **self._graph.nodes[target],
+                }
+            )
         for source, _, data in self._graph.in_edges(node_id, data=True):
-            neighbors.append({
-                "source": source,
-                "relation": data.get("relation", "related"),
-                **self._graph.nodes[source],
-            })
+            neighbors.append(
+                {
+                    "source": source,
+                    "relation": data.get("relation", "related"),
+                    **self._graph.nodes[source],
+                }
+            )
         return neighbors
 
-    def search_nodes(self, query: str, node_type: Optional[str] = None) -> List[Dict[str, Any]]:
-        if self._graph is None:
-            return []
+    def search_nodes(self, query: str, node_type: str | None = None) -> list[dict[str, Any]]:
         results = []
         for node_id, attrs in self._graph.nodes(data=True):
             if node_type and attrs.get("node_type") != node_type:
@@ -108,28 +115,21 @@ class KnowledgeGraph:
                 results.append({"id": node_id, **attrs})
         return results
 
-    def to_dict(self) -> Dict[str, Any]:
-        if self._graph is None:
-            return {"nodes": [], "edges": []}
+    def to_dict(self) -> dict[str, Any]:
         nodes = [{"id": n, **d} for n, d in self._graph.nodes(data=True)]
-        edges = [
-            {"source": u, "target": v, **d}
-            for u, v, d in self._graph.edges(data=True)
-        ]
+        edges = [{"source": u, "target": v, **d} for u, v, d in self._graph.edges(data=True)]
         return {"nodes": nodes, "edges": edges}
 
     @property
     def node_count(self) -> int:
-        return self._graph.number_of_nodes() if self._graph else 0
+        return self._graph.number_of_nodes()
 
     @property
     def edge_count(self) -> int:
-        return self._graph.number_of_edges() if self._graph else 0
+        return self._graph.number_of_edges()
 
-    def get_stats(self) -> Dict[str, Any]:
-        if self._graph is None:
-            return {}
-        type_counts: Dict[str, int] = {}
+    def get_stats(self) -> dict[str, Any]:
+        type_counts: dict[str, int] = {}
         for _, attrs in self._graph.nodes(data=True):
             t = attrs.get("node_type", "unknown")
             type_counts[t] = type_counts.get(t, 0) + 1

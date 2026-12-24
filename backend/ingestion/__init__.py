@@ -1,5 +1,5 @@
-from backend.ingestion.processor import DocumentProcessor
-from backend.ingestion.chunker import SemanticChunker, Chunk
+from backend.ingestion.chunker import Chunk, SemanticChunker
 from backend.ingestion.metadata_extractor import extract_metadata
+from backend.ingestion.processor import DocumentError, DocumentProcessor
 
-__all__ = ["DocumentProcessor", "SemanticChunker", "Chunk", "extract_metadata"]
+__all__ = ["DocumentError", "DocumentProcessor", "SemanticChunker", "Chunk", "extract_metadata"]

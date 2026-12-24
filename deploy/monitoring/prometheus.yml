@@ -1,0 +1,24 @@
+# ================================================================
+# Prometheus Static Configuration — Production Observability
+# ================================================================
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # ── Traefik Metrics ─────────────────────────────────────────────
+  - job_name: "traefik"
+    static_configs:
+      - targets: ["traefik:8080"]
+
+  # ── CyberMind FastAPI Backend Metrics ───────────────────────────
+  - job_name: "cybermind-api"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["cybermind-api:8000"]
+
+  # ── Prometheus Self-Monitoring ──────────────────────────────────
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]

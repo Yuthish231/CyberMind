@@ -13,14 +13,18 @@ def create_vector_store(
     index_dir: str = "data/faiss_index",
     chroma_collection: str = "cybermind",
     chroma_persist_dir: str = "data/chroma",
+    embedding_model: str = "",
 ) -> VectorStoreProtocol:
     """Factory: returns a vector store backend."""
     if backend == "chroma":
         from backend.vectorstore.chroma_store import ChromaVectorStore
+
         return ChromaVectorStore(
             collection_name=chroma_collection,
             persist_dir=chroma_persist_dir,
         )
-    else:
-        from backend.vectorstore.faiss_store import FAISSVectorStore
-        return FAISSVectorStore(index_dir=index_dir, dimension=dimension)
+    from backend.vectorstore.faiss_store import FAISSVectorStore
+
+    return FAISSVectorStore(
+        index_dir=index_dir, dimension=dimension, embedding_model=embedding_model
+    )

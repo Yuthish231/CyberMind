@@ -1,13 +1,14 @@
 """
 CyberMind Evaluation Module
-Advanced metrics: Precision@K, Recall@K, MRR, MAP, nDCG, Faithfulness, Context Precision.
+Advanced metrics: Precision@K, Recall@K, MRR, nDCG, Faithfulness, Context Precision.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any
 
+from backend.rag.hybrid_search import STOP_WORDS, tokenize
 from backend.rag.pipeline import RAGPipeline
 
 
@@ -19,40 +20,44 @@ class RAGEvaluator:
 
     def evaluate(
         self,
-        qa_pairs: List[Dict[str, Any]],
+        qa_pairs: list[dict[str, Any]],
         top_k: int = 5,
         verbose: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Run full evaluation suite over QA pairs."""
         results = []
+        corpus = [m["text"] for m in self.rag.vector_store.get_all_metadata()]
 
         for i, qa in enumerate(qa_pairs, 1):
             question = qa["question"]
             expected_keywords = qa.get("keywords", [])
-            relevant_docs = qa.get("relevant_docs", [])
 
             rag_result = self.rag.query(question, top_k=top_k)
 
             # Compute metrics
             retrieved_texts = [s.text for s in rag_result.reranked_sources]
-            retrieved_sources = [s.source for s in rag_result.reranked_sources]
-            retrieved_scores = [s.score for s in rag_result.reranked_sources]
 
             kw_score = self._keyword_coverage(rag_result.answer, expected_keywords)
             length_score = self._length_quality(rag_result.answer)
             faithfulness = self._faithfulness(rag_result.answer, retrieved_texts)
-            context_precision = self._context_precision(question, retrieved_texts, expected_keywords)
+            context_precision = self._context_precision(retrieved_texts, expected_keywords)
 
             # Binary relevance for IR metrics
             relevance = self._compute_relevance(retrieved_texts, expected_keywords)
             precision_at_k = self._precision_at_k(relevance, top_k)
-            recall_at_k = self._recall_at_k(relevance, len(expected_keywords))
+            recall_at_k = self._recall_at_k(
+                relevance, sum(self._compute_relevance(corpus, expected_keywords))
+            )
             mrr = self._mrr(relevance)
             ndcg = self._ndcg(relevance, top_k)
 
             composite = (
-                0.25 * kw_score + 0.15 * length_score + 0.20 * faithfulness
-                + 0.15 * precision_at_k + 0.10 * mrr + 0.15 * context_precision
+                0.25 * kw_score
+                + 0.15 * length_score
+                + 0.20 * faithfulness
+                + 0.15 * precision_at_k
+                + 0.10 * mrr
+                + 0.15 * context_precision
             )
 
             result = {
@@ -76,7 +81,9 @@ class RAGEvaluator:
                 print(f"[{i:2d}/{len(qa_pairs)}] {question[:50]:<50} [{bar}] {composite:.1%}")
 
         # Aggregate
-        avg = lambda key: sum(r[key] for r in results) / len(results) if results else 0.0
+        def avg(key: str) -> float:
+            return sum(r[key] for r in results) / len(results) if results else 0.0
+
         summary = {
             "num_questions": len(qa_pairs),
             "avg_composite": round(avg("composite_score"), 4),
@@ -96,7 +103,7 @@ class RAGEvaluator:
     # ── Metrics ───────────────────────────────────────────────────────────────
 
     @staticmethod
-    def _keyword_coverage(answer: str, keywords: List[str]) -> float:
+    def _keyword_coverage(answer: str, keywords: list[str]) -> float:
         if not keywords:
             return 1.0
         answer_lower = answer.lower()
@@ -113,21 +120,17 @@ class RAGEvaluator:
         return 1.0
 
     @staticmethod
-    def _faithfulness(answer: str, contexts: List[str]) -> float:
+    def _faithfulness(answer: str, contexts: list[str]) -> float:
         """Check if answer content is grounded in retrieved contexts."""
         if not contexts or not answer:
             return 0.0
-        combined_context = " ".join(contexts).lower()
-        answer_words = set(answer.lower().split())
-        stop_words = {"the", "a", "an", "is", "are", "was", "were", "be", "and", "or", "in", "of", "to", "for"}
-        content_words = answer_words - stop_words
+        content_words = set(tokenize(answer)) - STOP_WORDS
         if not content_words:
             return 0.5
-        grounded = sum(1 for w in content_words if w in combined_context)
-        return grounded / len(content_words)
+        return len(content_words & set(tokenize(" ".join(contexts)))) / len(content_words)
 
     @staticmethod
-    def _context_precision(query: str, contexts: List[str], keywords: List[str]) -> float:
+    def _context_precision(contexts: list[str], keywords: list[str]) -> float:
         """How precise are the retrieved contexts for the query."""
         if not contexts or not keywords:
             return 0.0
@@ -139,7 +142,7 @@ class RAGEvaluator:
         return relevant_count / len(contexts)
 
     @staticmethod
-    def _compute_relevance(texts: List[str], keywords: List[str]) -> List[int]:
+    def _compute_relevance(texts: list[str], keywords: list[str]) -> list[int]:
         """Binary relevance for each retrieved document."""
         relevance = []
         for text in texts:
@@ -149,26 +152,27 @@ class RAGEvaluator:
         return relevance
 
     @staticmethod
-    def _precision_at_k(relevance: List[int], k: int) -> float:
+    def _precision_at_k(relevance: list[int], k: int) -> float:
         if not relevance:
             return 0.0
         return sum(relevance[:k]) / min(k, len(relevance))
 
     @staticmethod
-    def _recall_at_k(relevance: List[int], total_relevant: int) -> float:
+    def _recall_at_k(relevance: list[int], total_relevant: int) -> float:
+        """Share of all relevant chunks in the store that were retrieved."""
         if total_relevant == 0:
             return 0.0
         return sum(relevance) / total_relevant
 
     @staticmethod
-    def _mrr(relevance: List[int]) -> float:
+    def _mrr(relevance: list[int]) -> float:
         for i, r in enumerate(relevance):
             if r == 1:
                 return 1.0 / (i + 1)
         return 0.0
 
     @staticmethod
-    def _ndcg(relevance: List[int], k: int) -> float:
+    def _ndcg(relevance: list[int], k: int) -> float:
         if not relevance:
             return 0.0
         dcg = sum(r / math.log2(i + 2) for i, r in enumerate(relevance[:k]))

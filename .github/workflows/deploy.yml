@@ -1,0 +1,63 @@
+name: CyberMind Production CI/CD Deployment
+
+# Started by hand (Actions tab → Run workflow). Needs the EC2_HOST, EC2_SSH_KEY,
+# CYBERMIND_GEMINI_API_KEY, DOMAIN_NAME and POSTGRES_* repository secrets. To deploy on
+# every push instead, replace workflow_dispatch with: push: {branches: [main]}
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy to AWS EC2 Production
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Application Code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH & Deploy to AWS EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
+          script: |
+            set -e
+            echo "Starting Automated CyberMind Deployment on AWS EC2..."
+
+            # Navigate to project directory
+            mkdir -p ~/cybermind
+            cd ~/cybermind
+
+            # Pull latest repository changes
+            if [ -d ".git" ]; then
+              git pull origin main
+            else
+              git clone https://github.com/${{ github.repository }}.git .
+            fi
+
+            # Inject secrets into .env file safely on server
+            cat << EOF > .env
+            CYBERMIND_LLM_PROVIDER=gemini
+            CYBERMIND_GEMINI_API_KEY=${{ secrets.CYBERMIND_GEMINI_API_KEY }}
+            CYBERMIND_GEMINI_MODEL=gemini-3.5-flash-lite
+            DOMAIN_NAME=${{ secrets.DOMAIN_NAME }}
+            POSTGRES_DB=${{ secrets.POSTGRES_DB }}
+            POSTGRES_USER=${{ secrets.POSTGRES_USER }}
+            POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+            EOF
+
+            # Ensure ACME cert file exists with strict permissions
+            mkdir -p deploy/traefik
+            touch deploy/traefik/acme.json
+            chmod 600 deploy/traefik/acme.json
+
+            # Build and deploy production containers
+            echo "Building and starting production containers..."
+            docker compose -f docker-compose.prod.yml up -d --build --remove-orphans
+
+            # Clean up old unused Docker layers
+            docker image prune -f
+
+            echo "Deployment successful! Traefik & CyberMind are live."

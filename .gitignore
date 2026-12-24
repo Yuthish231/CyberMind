@@ -22,8 +22,6 @@ ENV/
 .vscode/
 
 # Testing & Coverage
-tests/
-pytest.ini
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
