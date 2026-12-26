@@ -289,11 +289,11 @@ def _answer(query: str, comps: Components, show_confidence: bool) -> None:
                 use_hybrid=st.session_state.hybrid_enabled,
                 use_reranker=st.session_state.reranker_enabled,
             ):
-                if isinstance(item, RAGResult):
-                    result = item
-                else:
+                if isinstance(item, str):
                     answer += item
                     placeholder.markdown(_answer_markdown(answer) + "▌")
+                else:
+                    result = item
         except Exception as exc:
             answer += f"\n\n⚠️ Error: {_safe(exc)}"
         placeholder.markdown(_answer_markdown(answer))
@@ -352,16 +352,27 @@ def _render_ioc_tab(comps: Components) -> None:
     with col_b:
         st.markdown("##### From Raw Text Input")
         custom_text = st.text_area(
-            "Paste threat report snippet",
+            "Paste report text to scan for indicators",
             height=120,
             placeholder="Paste raw CTI report text, logs, or email body here…",
             key="custom_ioc_text",
+        )
+        st.caption(
+            "Finds IPs, domains, hashes, CVEs, malware and actor names in the text. "
+            "To ask a question about your reports, use the **Threat Chat** tab."
         )
         if st.button("🔎 Analyze Text", key="btn_extract_text"):
             if custom_text.strip():
                 with st.spinner("Extracting indicators…"):
                     analysis = ioc_service.analyze_text(custom_text)
-                st.session_state.ioc_analysis = analysis
+                if ioc_service.get_ioc_count(analysis.iocs):
+                    st.session_state.ioc_analysis = analysis
+                else:  # keep the earlier results and threat graph
+                    st.warning(
+                        "No indicators in this text. This box only scans pasted text for IPs, "
+                        "domains, hashes, CVEs and similar. If you are asking a question, "
+                        "type it in the **🤖 Threat Chat** tab."
+                    )
             else:
                 st.warning("Enter text to analyze.")
 

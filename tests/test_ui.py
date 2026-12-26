@@ -125,6 +125,19 @@ def test_ioc_and_graph_tabs(app, loaded):
     assert {m.label: m.value for m in app.metric}["Relationships"] == before
 
 
+def test_question_in_the_ioc_box_points_to_chat_and_keeps_results(app, loaded):
+    click(app.run(), "Extract from All Documents")
+    before = {m.label: m.value for m in app.metric}
+    app.text_area(key="custom_ioc_text").set_value("what is the overall report stating")
+    click(app, "Analyze Text")
+    assert "Threat Chat" in app.warning[0].value
+    assert {m.label: m.value for m in app.metric} == before
+    app.text_area(key="custom_ioc_text").set_value("beacon to evil[.]com")
+    click(app, "Analyze Text")
+    assert not app.warning
+    assert {m.label: m.value for m in app.metric}["Total Indicators"] == "1"
+
+
 def test_untrusted_text_is_escaped(app, comps):
     evil = b"APT28 path /tmp/<img/src=x/onerror=alert(1)> ![x](http://evil.example/p.png) **b**"
     comps.doc_service.ingest_file(evil, "<script>alert(1)</script>.txt")
