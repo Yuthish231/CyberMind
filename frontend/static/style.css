@@ -185,6 +185,7 @@ small {
 /* ── HEADER banner (cm-header) ─────────────────────────────────── */
 .cm-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 18px;
   background: var(--cyan);
@@ -205,7 +206,8 @@ small {
   transform: rotate(-3deg);
 }
 
-.cm-header-text { flex: 1 1 auto; min-width: 0; }
+/* Below this width the stats move to their own line instead of squeezing the title */
+.cm-header-text { flex: 1 1 260px; min-width: 0; }
 
 .cm-title {
   font-family: var(--font-display) !important;
@@ -243,8 +245,7 @@ small {
 
 .cm-header-stats {
   display: flex; flex-direction: column; gap: 8px;
-  margin-left: auto;
-  flex: none;
+  flex: 0 1 auto;
 }
 
 .cm-stat-pill {
